@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# scripts/tunnel - Start cloudflared Quick Tunnel and record public address
+# Usage: ./scripts/tunnel
+
+set -euo pipefail
+
+# Load environment
+if [ -f .env ]; then
+    export $(grep -v '^#' .env | xargs)
+fi
+
+API_CONTAINER="doorstep-api"
+TUNNEL_URL_FILE="/tmp/doorstep_tunnel_url"
+QR_FILE="/tmp/doorstep_tunnel_qr.png"
+
+echo "Starting Cloudflare Quick Tunnel..."
+
+# Start cloudflared in background, capture URL
+cloudflared tunnel --url http://localhost:8000 --no-autoupdate 2>&1 | while IFS= read -r line; do
+    echo "$line"
+    # Extract the trycloudflare.com URL
+    if [[ $line =~ https://[a-zA-Z0-9-]+\.trycloudflare\.com ]]; then
+        URL="${BASH_REMATCH[0]}"
+        echo "Tunnel URL: $URL"
+        echo "$URL" > "$TUNNEL_URL_FILE"
+        
+        # Update the API container's PUBLIC_ADDRESS env var via docker
+        docker exec "$API_CONTAINER" sh -c "echo 'PUBLIC_ADDRESS=$URL' >> /etc/environment" 2>/dev/null || true
+        
+        # Also write to a file the API can read
+        docker exec "$API_CONTAINER" sh -c "echo '$URL' > /tmp/public_address.txt" 2>/dev/null || true
+        
+        # Generate QR code if qrencode is available
+        if command -v qrencode >/dev/null 2>&1; then
+            echo "$URL" | qrencode -o "$QR_FILE" -t PNG
+            echo "QR code saved to $QR_FILE"
+        fi
+        
+        # Emit system.public_address_changed event via API
+        curl -s -X POST "http://localhost:8000/admin/internal/public-address-changed" \
+            -H "Content-Type: application/json" \
+            -d "{\"address\": \"$URL\"}" >/dev/null 2>&1 || true
+    fi
+done
