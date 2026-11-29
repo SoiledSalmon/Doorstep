@@ -1,0 +1,173 @@
+version: "3.9"
+
+services:
+  registry-db:
+    image: postgis/postgis:16-3.4
+    container_name: doorstep-registry-db
+    environment:
+      POSTGRES_DB: ${REGISTRY_DB_NAME:-doorstep}
+      POSTGRES_USER: ${REGISTRY_DB_USER:-doorstep}
+      POSTGRES_PASSWORD: ${REGISTRY_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - registry-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${REGISTRY_DB_USER:-doorstep} -d ${REGISTRY_DB_NAME:-doorstep}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - registry-internal
+
+  vault-db:
+    image: postgres:16
+    container_name: doorstep-vault-db
+    environment:
+      POSTGRES_DB: ${VAULT_DB_NAME:-doorstep_vault}
+      POSTGRES_USER: ${VAULT_DB_USER:-vault}
+      POSTGRES_PASSWORD: ${VAULT_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - vault-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${VAULT_DB_USER:-vault} -d ${VAULT_DB_NAME:-doorstep_vault}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - vault-internal
+
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: doorstep-api
+    environment:
+      # Registry DB
+      REGISTRY_DB_HOST: registry-db
+      REGISTRY_DB_PORT: 5432
+      REGISTRY_DB_NAME: ${REGISTRY_DB_NAME:-doorstep}
+      REGISTRY_DB_USER: ${REGISTRY_DB_USER:-doorstep}
+      REGISTRY_DB_PASSWORD: ${REGISTRY_DB_PASSWORD}
+      # Vault DB
+      VAULT_DB_HOST: vault-db
+      VAULT_DB_PORT: 5432
+      VAULT_DB_NAME: ${VAULT_DB_NAME:-doorstep_vault}
+      VAULT_DB_USER: ${VAULT_DB_USER:-vault}
+      VAULT_DB_PASSWORD: ${VAULT_DB_PASSWORD}
+      # Vault service (internal)
+      VAULT_BASE_URL: http://vault:8100
+      VAULT_SERVICE_TOKEN: ${VAULT_SERVICE_TOKEN}
+      # App
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      APP_WORKERS: ${APP_WORKERS:-2}
+      # Security
+      SECRET_KEY: ${SECRET_KEY}
+      REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET}
+      ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-15}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      # Test number guard
+      TEST_DISPATCH_NUMBER: ${TEST_DISPATCH_NUMBER}
+      # Rate limiting / concurrency
+      MAX_CONCURRENT_REQUESTS: ${MAX_CONCURRENT_REQUESTS:-200}
+      # Public address (set by tunnel script)
+      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS:-}
+      # Admin
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      # Logging
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - photo-volume:/app/photos
+      - ./services/api/app:/app/app:ro
+    depends_on:
+      registry-db:
+        condition: service_healthy
+      vault-db:
+        condition: service_healthy
+    networks:
+      - registry-internal
+      - vault-internal
+      - public
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile.worker
+    container_name: doorstep-worker
+    environment:
+      REGISTRY_DB_HOST: registry-db
+      REGISTRY_DB_PORT: 5432
+      REGISTRY_DB_NAME: ${REGISTRY_DB_NAME:-doorstep}
+      REGISTRY_DB_USER: ${REGISTRY_DB_USER:-doorstep}
+      REGISTRY_DB_PASSWORD: ${REGISTRY_DB_PASSWORD}
+      VAULT_BASE_URL: http://vault:8100
+      VAULT_SERVICE_TOKEN: ${VAULT_SERVICE_TOKEN}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./services/api/app:/app/app:ro
+    depends_on:
+      registry-db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - registry-internal
+      - vault-internal
+
+  vault:
+    build:
+      context: ./services/vault
+      dockerfile: Dockerfile
+    container_name: doorstep-vault
+    environment:
+      VAULT_DB_HOST: vault-db
+      VAULT_DB_PORT: 5432
+      VAULT_DB_NAME: ${VAULT_DB_NAME:-doorstep_vault}
+      VAULT_DB_USER: ${VAULT_DB_USER:-vault}
+      VAULT_DB_PASSWORD: ${VAULT_DB_PASSWORD}
+      VAULT_SERVICE_TOKEN: ${VAULT_SERVICE_TOKEN}
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8100
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      vault-db:
+        condition: service_healthy
+    networks:
+      - vault-internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  console:
+    image: nginx:alpine
+    container_name: doorstep-console
+    volumes:
+      - ./apps/console/dist:/usr/share/nginx/html:ro
+      - ./services/api/nginx/console.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+    networks:
+      - public
+
+networks:
+  registry-internal:
+    driver: bridge
+    internal: false
+  vault-internal:
+    driver: bridge
+    internal: true
+  public:
+    driver: bridge
+
+volumes:
+  registry-db-data:
+  vault-db-data:
+  photo-volume:
