@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# scripts/backup - Dated archive of both DB dumps + photo volume
+# Usage: ./scripts/backup [output_dir]
+
+set -euo pipefail
+
+OUTPUT_DIR="${1:-./backups}"
+TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
+BACKUP_NAME="doorstep_backup_${TIMESTAMP}"
+BACKUP_DIR="${OUTPUT_DIR}/${BACKUP_NAME}"
+
+# Load environment
+if [ -f .env ]; then
+    export $(grep -v '^#' .env | xargs)
+fi
+
+REGISTRY_DB_CONTAINER="doorstep-registry-db"
+VAULT_DB_CONTAINER="doorstep-vault-db"
+REGISTRY_DB_NAME="${REGISTRY_DB_NAME:-doorstep}"
+REGISTRY_DB_USER="${REGISTRY_DB_USER:-doorstep}"
+VAULT_DB_NAME="${VAULT_DB_NAME:-doorstep_vault}"
+VAULT_DB_USER="${VAULT_DB_USER:-vault}"
+
+echo "Creating backup: $BACKUP_NAME"
+mkdir -p "$BACKUP_DIR"
+
+# Dump registry DB
+echo "Dumping registry database..."
+docker exec "$REGISTRY_DB_CONTAINER" pg_dump -U "$REGISTRY_DB_USER" -d "$REGISTRY_DB_NAME" --no-owner --no-privileges > "${BACKUP_DIR}/registry_db.sql"
+
+# Dump vault DB
+echo "Dumping vault database..."
+docker exec "$VAULT_DB_CONTAINER" pg_dump -U "$VAULT_DB_USER" -d "$VAULT_DB_NAME" --no-owner --no-privileges > "${BACKUP_DIR}/vault_db.sql"
+
+# Backup photo volume
+echo "Backing up photo volume..."
+docker run --rm -v doorstep_photo-volume:/data -v "$(pwd)/${BACKUP_DIR}:/backup" alpine tar czf /backup/photos.tar.gz -C /data .
+
+# Create manifest
+cat > "${BACKUP_DIR}/MANIFEST.txt" <<EOF
+Doorstep Backup
+Timestamp: ${TIMESTAMP}
+Registry DB: registry_db.sql
+Vault DB: vault_db.sql
+Photos: photos.tar.gz
+EOF
+
+# Compress everything
+echo "Compressing backup..."
+tar czf "${OUTPUT_DIR}/${BACKUP_NAME}.tar.gz" -C "$OUTPUT_DIR" "$BACKUP_NAME"
+
+# Cleanup
+rm -rf "$BACKUP_DIR"
+
+echo "Backup complete: ${OUTPUT_DIR}/${BACKUP_NAME}.tar.gz"
+echo "Manifest:"
+cat "${OUTPUT_DIR}/${BACKUP_NAME}.tar.gz" | tar tz

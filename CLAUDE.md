@@ -39,4 +39,12 @@ Offline-first address registry and emergency dispatch for un-addressed structure
 ## Commands
 - `python fixtures/build_fixtures.py --check`: shared code vectors and seed are current and self-consistent
 - `npx @redocly/cli lint api/openapi.yaml api/vault.yaml`: contract lint
-<!-- Add run, test and reset commands here as they are created. -->
+- `docker compose up -d`: start all services (registry-db, vault-db, api, worker, vault, console)
+- `docker compose down`: stop all services
+- `docker compose logs -f api`: follow API logs
+- `./scripts/tunnel`: start Cloudflare Quick Tunnel (prints public URL + QR)
+- `./scripts/reset [--include-field-capture]`: restore seed data
+- `./scripts/backup [output_dir]`: create dated backup of both DBs + photos
+- `curl http://localhost:8000/health`: health check with per-component status
+- `curl http://localhost:8000/admin/public-address`: get current public tunnel address
+- `curl -X POST http://localhost:8000/admin/demo-reset -H "Authorization: Bearer <admin_token>"`: demo reset via API
