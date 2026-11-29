@@ -141,12 +141,22 @@ async def load_seed(include_field_capture: bool = False):
             )
             db.add(unit)
 
+        await db.flush()
+
         print("Loading service records...")
         for svc_data in registry_data.get("serviceRecords", []):
+            # Get unit to derive structure_id
+            unit_id = uuid.UUID(svc_data["unitId"])
+            unit_result = await db.execute(select(Unit).where(Unit.id == unit_id))
+            unit = unit_result.scalar_one_or_none()
+            if not unit:
+                print(f"Warning: Unit {unit_id} not found for service record {svc_data['id']}")
+                continue
+
             svc = ServiceRecord(
                 id=uuid.UUID(svc_data["id"]),
-                structure_id=uuid.UUID(svc_data["structureId"]),
-                unit_id=uuid.UUID(svc_data["unitId"]),
+                structure_id=unit.structure_id,
+                unit_id=unit_id,
                 type=svc_data["type"],
                 source=svc_data["source"],
                 supply_hours=svc_data["supplyHours"],
@@ -157,10 +167,25 @@ async def load_seed(include_field_capture: bool = False):
 
         print("Loading retired codes...")
         for rc_data in registry_data.get("retiredCodes", []):
+            # Look up structure by replacementCode first, then by the retired code itself
+            structure_id = None
+            if rc_data.get("replacementCode"):
+                struct_result = await db.execute(select(Structure).where(Structure.code == rc_data["replacementCode"]))
+                struct = struct_result.scalar_one_or_none()
+                if struct:
+                    structure_id = struct.id
+            
+            if not structure_id:
+                # Try looking up by the retired code itself
+                struct_result = await db.execute(select(Structure).where(Structure.code == rc_data["code"]))
+                struct = struct_result.scalar_one_or_none()
+                if struct:
+                    structure_id = struct.id
+
             rc = RetiredCode(
                 id=uuid.uuid4(),
                 code=rc_data["code"],
-                structure_id=uuid.UUID(rc_data["structureId"]) if "structureId" in rc_data else None,
+                structure_id=structure_id,
                 reason=rc_data["reason"],
                 replacement_code=rc_data.get("replacementCode"),
                 retired_at=datetime.fromisoformat(rc_data["retiredAt"].replace("Z", "+00:00")),

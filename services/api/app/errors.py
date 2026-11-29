@@ -92,10 +92,21 @@ def error_response(code: str, message: Optional[str] = None, details: Optional[d
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     logger.warning("validation_error", errors=exc.errors(), path=request.url.path)
+    # Convert errors to JSON-serializable format
+    serializable_errors = []
+    for error in exc.errors():
+        serializable_error = {}
+        for key, value in error.items():
+            if isinstance(value, bytes):
+                serializable_error[key] = value.decode('utf-8', errors='replace')
+            else:
+                serializable_error[key] = value
+        serializable_errors.append(serializable_error)
+    
     return error_response(
         ErrorCode.VALIDATION_ERROR,
         "The request data is invalid.",
-        details={"errors": exc.errors()},
+        details={"errors": serializable_errors},
         status_code=422,
     )
 

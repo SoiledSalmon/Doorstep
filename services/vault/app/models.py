@@ -47,8 +47,8 @@ class Persona(Base):
 class Consent(Base):
     __tablename__ = "consents"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    persona_id = Column(UUID(as_uuid=True), ForeignKey("personas.id", ondelete="CASCADE"), nullable=False, index=True)
-    unit_ref = Column(UUID(as_uuid=True), nullable=False, index=True)  # Opaque reference to registry unit
+    persona_id = Column(UUID(as_uuid=True), ForeignKey("personas.id", ondelete="CASCADE"), nullable=False)
+    unit_ref = Column(UUID(as_uuid=True), nullable=False)  # Opaque reference to registry unit
     scope = Column(SQLEnum(ConsentScope), nullable=False)
     status = Column(SQLEnum(ConsentStatus), nullable=False, default=ConsentStatus.granted)
     method = Column(String(30), nullable=False)  # in_person_verbal, in_person_written
@@ -61,13 +61,15 @@ class Consent(Base):
 
     __table_args__ = (
         UniqueConstraint("persona_id", "unit_ref", "scope", name="uq_consent_persona_unit_scope"),
+        Index("ix_consents_persona_id", "persona_id"),
+        Index("ix_consents_unit_ref", "unit_ref"),
     )
 
 
 class DisclosureAudit(Base):
     __tablename__ = "disclosure_audit"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    unit_ref = Column(UUID(as_uuid=True), nullable=False, index=True)
+    unit_ref = Column(UUID(as_uuid=True), nullable=False)
     requester = Column(UUID(as_uuid=True), nullable=False)  # Dispatcher account ID
     purpose = Column(String(20), nullable=False)  # dispatch
     incident_ref = Column(UUID(as_uuid=True), nullable=True)
@@ -88,10 +90,14 @@ class DisclosureAudit(Base):
 class IdempotencyKey(Base):
     __tablename__ = "idempotency_keys"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    key = Column(String(64), unique=True, nullable=False, index=True)
+    key = Column(String(64), unique=True, nullable=False)
     request_hash = Column(String(64), nullable=False)
     response_status = Column(Integer, nullable=True)
     response_body = Column(JSONB, nullable=True)
     in_flight = Column(Boolean(), nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index('ix_idempotency_keys_key', 'key', unique=True),
+    )

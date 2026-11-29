@@ -25,7 +25,10 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         # Skip for certain paths that don't need idempotency
-        if request.url.path in ["/auth/login", "/auth/refresh", "/auth/logout", "/health", "/config"]:
+        if request.url.path in [
+            "/auth/login", "/auth/refresh", "/auth/logout", "/health", "/config",
+            "/sync/push", "/sync/pull",
+        ]:
             return await call_next(request)
 
         idempotency_key = request.headers.get("Idempotency-Key")
@@ -70,12 +73,16 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
                 # Replay: return original response
                 logger.info("idempotency_replay", key=idempotency_key[:16])
-                return Response(
-                    content=json.dumps(existing.response_body),
-                    status_code=existing.response_status,
-                    media_type="application/json",
-                    headers={"Idempotent-Replayed": "true"},
-                )
+                if existing.response_status is None:
+                    # Previous request failed, process normally
+                    pass
+                else:
+                    return Response(
+                        content=json.dumps(existing.response_body),
+                        status_code=existing.response_status,
+                        media_type="application/json",
+                        headers={"Idempotent-Replayed": "true"},
+                    )
 
             # Create new idempotency key record (in-flight)
             new_key = IdempotencyKey(
