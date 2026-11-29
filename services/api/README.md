@@ -1,6 +1,6 @@
 # services/api: Doorstep core API and graph worker
 
-The server every client talks to. Owner: **Person B**. Status: **not started** (plan tasks B1–B7).
+The server every client talks to. Owner: **Person B**. Status: **B1 complete** (plan tasks B1–B7).
 
 - **Implements:** [`api/openapi.yaml`](../../api/openapi.yaml): auth and devices, zone packages, offline sync
   (idempotent, ordered per device), photos, registry and code lookup, dedup review and code issuance, path
@@ -15,3 +15,27 @@ The server every client talks to. Owner: **Person B**. Status: **not started** (
   rather than guesses; the API reports degraded health instead of crashing.
 - **Never:** stores consent or identity (that is [`services/vault`](../vault/README.md)), or sends SMS / calls.
 - **Plan:** [docs/plans/person-b-services.md](../../docs/plans/person-b-services.md), sections B1–B7.
+
+## Commands
+
+```bash
+# From repo root
+docker compose up -d          # Start all services
+docker compose down           # Stop all services
+docker compose logs -f api    # Follow API logs
+./scripts/tunnel              # Start Cloudflare Quick Tunnel
+./scripts/reset               # Restore seed data (preserves field capture)
+./scripts/reset --include-field-capture  # Full reset including field capture
+./scripts/backup              # Create dated backup (DBs + photos)
+```
+
+## API Endpoints (B1)
+
+- `GET /health` — Per-component health status (api, registry_db, vault)
+- `GET /config` — Runtime settings for clients
+- `POST /auth/login` — Staff login
+- `POST /auth/refresh` — Refresh access token
+- `POST /auth/logout` — Logout
+- `GET /me` — Current account
+- `GET /admin/public-address` — Current public tunnel address
+- `POST /admin/demo-reset` — Demo reset (admin only)

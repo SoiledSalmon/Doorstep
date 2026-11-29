@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# scripts/reset - Restore seed data, keep field capture unless --include-field-capture
+# Usage: ./scripts/reset [--include-field-capture]
+
+set -euo pipefail
+
+INCLUDE_FIELD_CAPTURE=false
+if [[ "${1:-}" == "--include-field-capture" ]]; then
+    INCLUDE_FIELD_CAPTURE=true
+fi
+
+# Load environment
+if [ -f .env ]; then
+    export $(grep -v '^#' .env | xargs)
+fi
+
+REGISTRY_DB_CONTAINER="doorstep-registry-db"
+VAULT_DB_CONTAINER="doorstep-vault-db"
+API_CONTAINER="doorstep-api"
+
+echo "Resetting Doorstep to seed state..."
+
+# Run the seed loader via the API container
+docker exec -e INCLUDE_FIELD_CAPTURE="$INCLUDE_FIELD_CAPTURE" "$API_CONTAINER" python -m app.seed_loader
+
+echo "Reset complete."
+if [ "$INCLUDE_FIELD_CAPTURE" = true ]; then
+    echo "Field capture data was also reset."
+else
+    echo "Field capture data was preserved (use --include-field-capture to reset it)."
+fi
