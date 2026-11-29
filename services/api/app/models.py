@@ -566,6 +566,8 @@ class Grievance(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
+    structure = relationship("Structure", back_populates="grievances")
+
 
 class ImageryRun(Base):
     __tablename__ = "imagery_runs"

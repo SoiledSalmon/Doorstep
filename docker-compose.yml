@@ -77,9 +77,12 @@ services:
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
       # Logging
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
     volumes:
       - photo-volume:/app/photos
       - ./services/api/app:/app/app:ro
+      - ./fixtures:/app/fixtures:ro
     depends_on:
       registry-db:
         condition: service_healthy
