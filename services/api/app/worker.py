@@ -1,11 +1,10 @@
 """Worker module for background jobs: graph builds, imagery processing, etc."""
 import asyncio
 import structlog
-from app.database import get_registry_db
-from app.graph import broadcast_live_event
+from app.database import RegistrySessionLocal
 from app.imagery import process_imagery_run
 from app.tasks import generate_stale_record_tasks, generate_photo_missing_tasks
-from sqlalchemy import select, func
+from sqlalchemy import select
 from app.models import ImageryRun, ImageryRunStatus
 
 logger = structlog.get_logger()
@@ -13,8 +12,6 @@ logger = structlog.get_logger()
 
 async def process_pending_imagery_runs():
     """Process pending imagery runs."""
-    from app.database import RegistrySessionLocal
-    from app.models import ImageryRun, ImageryRunStatus
 
     async with RegistrySessionLocal() as db:
         result = await db.execute(
@@ -29,8 +26,6 @@ async def process_pending_imagery_runs():
 
 async def periodic_tasks():
     """Run periodic maintenance tasks."""
-    from app.database import RegistrySessionLocal
-    from app.tasks import generate_stale_record_tasks, generate_photo_missing_tasks
 
     async with RegistrySessionLocal() as db:
         await generate_stale_record_tasks(db)

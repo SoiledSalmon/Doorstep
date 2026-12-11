@@ -172,6 +172,7 @@ async def revoke_device(
             "label": device.label,
             "pendingOpsCount": pending_ops,
             "pendingPhotosCount": pending_photos,
+            "pendingConsentsCount": device.pending_consents_count,
             "revokedBy": account.username,
         },
     )

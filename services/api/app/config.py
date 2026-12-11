@@ -1,7 +1,9 @@
 from pydantic_settings import BaseSettings
-from pydantic import Field
 from typing import Optional
 import json
+from pathlib import Path
+
+from app.dispatch_number import is_test_dispatch_number
 
 
 class Settings(BaseSettings):
@@ -11,13 +13,6 @@ class Settings(BaseSettings):
     registry_db_name: str = "doorstep"
     registry_db_user: str = "doorstep"
     registry_db_password: str
-
-    # Vault DB
-    vault_db_host: str = "vault-db"
-    vault_db_port: int = 5432
-    vault_db_name: str = "doorstep_vault"
-    vault_db_user: str = "vault"
-    vault_db_password: str
 
     # Vault service
     vault_base_url: str = "http://vault:8100"
@@ -35,7 +30,7 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: int = 30
 
     # Test number guard
-    test_dispatch_number: str
+    test_dispatch_number: str = ""
 
     # Concurrency
     max_concurrent_requests: int = 200
@@ -58,25 +53,23 @@ class Settings(BaseSettings):
     def registry_db_url(self) -> str:
         return f"postgresql+asyncpg://{self.registry_db_user}:{self.registry_db_password}@{self.registry_db_host}:{self.registry_db_port}/{self.registry_db_name}"
 
-    @property
-    def vault_db_url(self) -> str:
-        return f"postgresql+asyncpg://{self.vault_db_user}:{self.vault_db_password}@{self.vault_db_host}:{self.vault_db_port}/{self.vault_db_name}"
 
     def get_emergency_numbers(self) -> set[str]:
-        """Load emergency numbers from fixtures."""
+        fixture = Path("/app/fixtures/emergency-numbers.json")
+        if not fixture.is_file():
+            fixture = Path(__file__).resolve().parents[3] / "fixtures" / "emergency-numbers.json"
         try:
-            with open("/app/fixtures/emergency-numbers.json") as f:
-                data = json.load(f)
-                return set(data.get("numbers", []))
-        except Exception:
+            entries = json.loads(fixture.read_text(encoding="utf-8"))["numbers"]
+        except (OSError, ValueError, KeyError, TypeError):
             return set()
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, str) and entry.isascii() and entry.isdecimal() for entry in entries
+        ):
+            return set()
+        return set(entries)
 
     def validate_test_number(self) -> bool:
-        """Validate TEST_DISPATCH_NUMBER is set and not an emergency number."""
-        if not self.test_dispatch_number:
-            return False
-        emergency_numbers = self.get_emergency_numbers()
-        return self.test_dispatch_number not in emergency_numbers
+        return is_test_dispatch_number(self.test_dispatch_number, self.get_emergency_numbers())
 
 
 settings = Settings()

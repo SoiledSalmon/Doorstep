@@ -146,6 +146,8 @@ class Device(Base):
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
     pending_ops_count = Column(Integer, nullable=False, default=0)
     pending_photos_count = Column(Integer, nullable=False, default=0)
+    pending_consents_count = Column(Integer, nullable=False, default=0)
+    pending_reported_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     account = relationship("Account", back_populates="devices")
@@ -595,6 +597,14 @@ class LiveEvent(Base):
     payload = Column(JSONB, nullable=False, default=dict)
     roles = Column(JSONB, nullable=False, default=list)  # Roles that should receive this event
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class LiveTicket(Base):
+    __tablename__ = "live_tickets"
+    token_hash = Column(String(64), primary_key=True)
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    role = Column(SQLEnum(AccountRole), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class IdempotencyKey(Base):

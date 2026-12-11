@@ -1,3 +1,4 @@
+from uuid import uuid4
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 from fastapi import Request, status
@@ -10,6 +11,7 @@ logger = structlog.get_logger()
 
 
 class ErrorResponse(BaseModel):
+    requestId: str = Field(default_factory=lambda: str(uuid4()))
     code: str = Field(..., description="Machine-readable error code (UPPER_SNAKE)")
     message: str = Field(..., description="Human-readable message safe for display")
     details: Optional[dict[str, Any]] = Field(default=None, description="Optional structured details")
@@ -56,6 +58,12 @@ class ErrorCode:
 
 
 ERROR_MESSAGES = {
+    "UNAUTHENTICATED": "Please sign in to continue.",
+    "FORBIDDEN_ROLE": "Your role does not allow this action.",
+    "INVALID_CREDENTIALS": "Check your username and password.",
+    "RATE_LIMITED": "Too many attempts. Wait before trying again.",
+    "DEVICE_OWNED_BY_OTHER": "Use the device registered to your account.",
+    "CURSOR_INVALID": "The cursor is invalid. Refresh and retry.",
     ErrorCode.UNAUTHORIZED: "Please log in to continue.",
     ErrorCode.FORBIDDEN: "You don't have permission to perform this action.",
     ErrorCode.ACCOUNT_DISABLED: "This account has been disabled. Contact an administrator.",
@@ -91,40 +99,31 @@ def error_response(code: str, message: Optional[str] = None, details: Optional[d
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    logger.warning("validation_error", errors=exc.errors(), path=request.url.path)
-    # Convert errors to JSON-serializable format
-    serializable_errors = []
-    for error in exc.errors():
-        serializable_error = {}
-        for key, value in error.items():
-            if isinstance(value, bytes):
-                serializable_error[key] = value.decode('utf-8', errors='replace')
-            else:
-                serializable_error[key] = value
-        serializable_errors.append(serializable_error)
-    
     return error_response(
         ErrorCode.VALIDATION_ERROR,
         "The request data is invalid.",
-        details={"errors": serializable_errors},
         status_code=422,
     )
 
 
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    if exc.status_code == 401:
-        return error_response(ErrorCode.UNAUTHORIZED, status_code=401)
-    elif exc.status_code == 403:
-        return error_response(ErrorCode.FORBIDDEN, status_code=403)
-    elif exc.status_code == 404:
-        return error_response(ErrorCode.NOT_FOUND, status_code=404)
-    elif exc.status_code == 409:
-        return error_response(ErrorCode.CONFLICT, status_code=409)
-    elif exc.status_code == 429:
-        return error_response(ErrorCode.TOO_MANY_REQUESTS, status_code=429)
-    return error_response(ErrorCode.INTERNAL_ERROR, str(exc.detail), status_code=exc.status_code)
+    defaults = {
+        401: "UNAUTHENTICATED",
+        403: "FORBIDDEN_ROLE",
+        404: ErrorCode.NOT_FOUND,
+        409: ErrorCode.CONFLICT,
+        422: ErrorCode.VALIDATION_ERROR,
+        429: "RATE_LIMITED",
+    }
+    code = defaults.get(exc.status_code, ErrorCode.INTERNAL_ERROR)
+    if isinstance(exc.detail, str) and exc.detail in ERROR_MESSAGES:
+        code = exc.detail
+    response = error_response(code, status_code=exc.status_code)
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response
 
 
 async def generic_exception_handler(request: Request, exc: Exception):
-    logger.exception("unhandled_error", path=request.url.path, error=str(exc))
+    logger.error("unhandled_error", exception_type=type(exc).__name__)
     return error_response(ErrorCode.INTERNAL_ERROR, status_code=500)

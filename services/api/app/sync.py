@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Header
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
-from pydantic import BaseModel, Field
+from sqlalchemy import select, func, and_, text
+from sqlalchemy.exc import IntegrityError
+from pydantic import AliasChoices, BaseModel, Field, ValidationError
 from typing import Optional, List, Any
 import uuid
 import json
@@ -9,7 +10,7 @@ import hashlib
 from datetime import datetime, timezone
 
 from app.database import get_registry_db
-from app.security import get_current_account, require_staff
+from app.security import require_mapper
 from app.devices import verify_device_not_revoked
 from app.models import (
     Device, SyncOperation, SyncOpType, SyncOpStatus, Structure, StructureStatus,
@@ -18,32 +19,42 @@ from app.models import (
     Account, AccountRole,
 )
 from app.errors import ErrorCode, error_response
+from app.sync_payloads import validated_payload
 
 router = APIRouter(prefix="/sync", tags=["sync"])
+
+
+async def mapper_sync_device(
+    account: Account = Depends(require_mapper),
+    device: Device = Depends(verify_device_not_revoked),
+) -> Device:
+    if device.kind.value != "mapper" or device.account_id != account.id:
+        raise HTTPException(status_code=403, detail="DEVICE_OWNED_BY_OTHER")
+    return device
 
 
 # Sync operation request/response models
 class SyncOperationRequest(BaseModel):
     clientOpId: str
-    seq: int
-    opType: str
+    seq: int = Field(ge=1)
+    opType: str = Field(validation_alias=AliasChoices("type", "opType"))
     payload: dict
 
 
 class SyncPushRequest(BaseModel):
-    operations: List[SyncOperationRequest]
+    operations: List[SyncOperationRequest] = Field(min_length=1, max_length=200)
 
 
 class SyncOpResult(BaseModel):
     clientOpId: str
-    status: str  # applied, duplicate, deferred, rejected, sent_for_review
-    result: Optional[dict] = None
-    error: Optional[str] = None
+    seq: int
+    status: SyncOpStatus
+    error: dict | None = None
 
 
 class SyncPushResponse(BaseModel):
-    results: List[SyncOpResult]
-    serverCursor: str
+    results: list[SyncOpResult]
+    nextExpectedSeq: int
 
 
 class SyncPullRequest(BaseModel):
@@ -63,15 +74,14 @@ async def handle_structure_create(db: AsyncSession, device: Device, payload: dic
     structure = Structure(
         id=uuid.UUID(payload["id"]),
         zone_id=uuid.UUID(payload["zoneId"]),
-        status=StructureStatus(payload.get("status", "pending_review")),
+        status=StructureStatus.pending_review,
         footprint=payload["footprint"],
         centroid=payload["centroid"],
         material=payload["material"],
         floors=payload.get("floors", 1),
         colour=payload["colour"],
         landmark_name=payload.get("landmarkName"),
-        source=payload.get("source", "mapper"),
-        bootstrap_confidence=payload.get("bootstrapConfidence"),
+        source="mapper",
         created_by=device.account_id,
     )
     db.add(structure)
@@ -302,13 +312,6 @@ async def handle_photo_attach(db: AsyncSession, device: Device, payload: dict, c
     return {"id": str(photo.id), "uploadUrl": f"/photos/{photo.id}/upload"}
 
 
-async def handle_consent_capture(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
-    """Handle consent.capture operation - forwards to vault."""
-    # This would call the vault service
-    # For now, return success
-    return {"status": "forwarded_to_vault"}
-
-
 async def handle_grievance_create(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
     """Handle grievance.create operation."""
     grievance = Grievance(
@@ -369,7 +372,6 @@ OP_HANDLERS = {
     SyncOpType.service_delete: handle_service_delete,
     SyncOpType.trace_submit: handle_trace_submit,
     SyncOpType.photo_attach: handle_photo_attach,
-    SyncOpType.consent_capture: handle_consent_capture,
     SyncOpType.grievance_create: handle_grievance_create,
     SyncOpType.task_complete: handle_task_complete,
 }
@@ -379,136 +381,115 @@ OP_HANDLERS = {
 async def sync_push(
     request: SyncPushRequest,
     db: AsyncSession = Depends(get_registry_db),
-    device: Device = Depends(verify_device_not_revoked),
+    device: Device = Depends(mapper_sync_device),
 ):
     """Push queued operations from device."""
-    results = []
-    server_cursor = 0
-
-    # Get current max cursor
-    cursor_result = await db.execute(select(func.max(ChangeLog.cursor)))
-    max_cursor = cursor_result.scalar() or 0
-
-    for op_req in request.operations:
-        client_op_id = uuid.UUID(op_req.clientOpId)
-        op_type = SyncOpType(op_req.opType)
-
-        # Check idempotency: has this device+clientOpId been processed?
-        existing = await db.execute(
-            select(SyncOperation).where(
-                SyncOperation.device_id == device.id,
-                SyncOperation.client_op_id == client_op_id,
-            )
-        )
-        existing_op = existing.scalar_one_or_none()
-
-        if existing_op:
-            # Replay previous result
-            results.append(SyncOpResult(
-                clientOpId=str(client_op_id),
-                status=existing_op.result_status.value if existing_op.result_status else "applied",
-                result=existing_op.result_payload,
-            ))
-            continue
-
-        # Check sequence ordering
-        seq_result = await db.execute(
-            select(func.max(SyncOperation.seq)).where(SyncOperation.device_id == device.id)
-        )
-        max_seq = seq_result.scalar() or 0
-
-        if op_req.seq <= max_seq:
-            # Out of order - could be retry
-            if op_req.seq < max_seq:
-                results.append(SyncOpResult(
-                    clientOpId=str(client_op_id),
-                    status=SyncOpStatus.rejected.value,
-                    error="Invalid sequence number",
-                ))
-                continue
-
-        # Create sync operation record
-        sync_op = SyncOperation(
-            device_id=device.id,
-            client_op_id=client_op_id,
-            seq=op_req.seq,
-            op_type=op_type,
-            payload=op_req.payload,
-        )
-        db.add(sync_op)
-        await db.flush()
+    validated = []
+    for operation in request.operations:
+        try:
+            operation_id = uuid.UUID(operation.clientOpId)
+            operation_type = SyncOpType(operation.opType)
+            if operation_type == SyncOpType.consent_capture:
+                return error_response(ErrorCode.VALIDATION_ERROR, status_code=422)
+        except ValueError:
+            return error_response(ErrorCode.VALIDATION_ERROR, status_code=422)
 
         try:
-            # Dispatch to handler
-            handler = OP_HANDLERS.get(op_type)
-            if not handler:
-                result_payload = {"error": f"Unknown operation type: {op_type}"}
-                result_status = SyncOpStatus.rejected
-            else:
-                result_payload = await handler(db, device, op_req.payload, client_op_id)
+            payload = validated_payload(operation.opType, operation.payload)
+        except ValidationError as error:
+            if any(issue["type"] == "extra_forbidden" for issue in error.errors(include_input=False)):
+                return error_response(ErrorCode.VALIDATION_ERROR, status_code=422)
+            payload = None
+        validated.append((operation, operation_id, operation_type, payload))
 
-                # Determine status from result
-                if isinstance(result_payload, dict) and result_payload.get("status") == "sent_for_review":
-                    result_status = SyncOpStatus.sent_for_review
-                elif isinstance(result_payload, dict) and "error" in result_payload:
-                    result_status = SyncOpStatus.rejected
-                else:
-                    result_status = SyncOpStatus.applied
+    # Serialize pushes for this device and cursor allocations across devices.
+    await db.execute(select(Device.id).where(Device.id == device.id).with_for_update())
+    await db.execute(text("LOCK TABLE change_log IN SHARE ROW EXCLUSIVE MODE"))
+    cursor = await db.scalar(select(func.max(ChangeLog.cursor))) or 0
+    sequence = await db.scalar(select(func.max(SyncOperation.seq)).where(SyncOperation.device_id == device.id)) or 0
+    expected = sequence + 1
+    results = []
+    deferred = False
 
-            # Update sync operation with result
-            sync_op.result_status = result_status
-            sync_op.result_payload = result_payload
-            sync_op.processed_at = func.now()
+    for operation, operation_id, operation_type, payload in validated:
+        result_fields = {"clientOpId": operation.clientOpId, "seq": operation.seq}
+        if deferred:
+            results.append(SyncOpResult(**result_fields, status=SyncOpStatus.deferred))
+            continue
 
-            # Write change log entries for registry writes
-            if result_status == SyncOpStatus.applied:
-                max_cursor += 1
-                change_log = ChangeLog(
-                    cursor=max_cursor,
-                    table_name="sync_operations",
-                    record_id=sync_op.id,
-                    operation="INSERT",
-                    new_data={"opType": op_type.value, "payload": op_req.payload},
-                    device_id=device.id,
-                    sync_op_id=sync_op.id,
-                )
-                db.add(change_log)
+        existing = await db.scalar(select(SyncOperation).where(
+            SyncOperation.device_id == device.id, SyncOperation.client_op_id == operation_id,
+        ))
+        if existing:
+            previous = existing.result_status
+            status = SyncOpStatus.duplicate if previous == SyncOpStatus.applied else previous
+            saved_error = (existing.result_payload or {}).get("error")
+            results.append(SyncOpResult(**result_fields, status=status or SyncOpStatus.deferred,
+                                        error=saved_error if isinstance(saved_error, dict) else None))
+            continue
 
-            results.append(SyncOpResult(
-                clientOpId=str(client_op_id),
-                status=result_status.value,
-                result=result_payload if result_status != SyncOpStatus.applied else None,
-                error=result_payload.get("error") if isinstance(result_payload, dict) else None,
+        if operation.seq != expected:
+            deferred = True
+            results.append(SyncOpResult(**result_fields, status=SyncOpStatus.deferred))
+            continue
+
+        op = SyncOperation(
+            device_id=device.id, client_op_id=operation_id, seq=operation.seq,
+            op_type=operation_type, payload=payload or {},
+        )
+        db.add(op)
+        await db.flush()
+        outcome = SyncOpStatus.rejected
+        details = {}
+        error = None
+        if payload is not None:
+            try:
+                async with db.begin_nested():
+                    details = await OP_HANDLERS[operation_type](db, device, payload, operation_id)
+                    if details.get("status") == "sent_for_review":
+                        outcome = SyncOpStatus.sent_for_review
+                    elif "error" not in details:
+                        outcome = SyncOpStatus.applied
+            except (IntegrityError, KeyError, ValueError, TypeError):
+                details = {}
+
+        if outcome == SyncOpStatus.rejected:
+            error = {
+                "code": ErrorCode.VALIDATION_ERROR,
+                "message": "This operation could not be applied. Review the capture and try again.",
+                "requestId": str(uuid.uuid4()),
+            }
+            op.payload = {}
+            details = {"error": error}
+        elif outcome == SyncOpStatus.applied:
+            cursor += 1
+            db.add(ChangeLog(
+                cursor=cursor, table_name="sync_operations", record_id=op.id, operation="INSERT",
+                new_data={"opType": operation_type.value, "payload": payload},
+                device_id=device.id, sync_op_id=op.id,
             ))
-
-        except Exception as e:
-            sync_op.result_status = SyncOpStatus.rejected
-            sync_op.result_payload = {"error": str(e)}
-            sync_op.processed_at = func.now()
-            results.append(SyncOpResult(
-                clientOpId=str(client_op_id),
-                status=SyncOpStatus.rejected.value,
-                error=str(e),
-            ))
+        op.result_status = outcome
+        op.result_payload = details
+        op.processed_at = func.now()
+        results.append(SyncOpResult(**result_fields, status=outcome, error=error))
+        expected += 1
 
     await db.commit()
-    server_cursor = max_cursor
-
-    return SyncPushResponse(results=results, serverCursor=str(server_cursor))
+    return SyncPushResponse(results=results, nextExpectedSeq=expected)
 
 
 @router.post("/pull", response_model=SyncPullResponse)
 async def sync_pull(
     request: SyncPullRequest,
     db: AsyncSession = Depends(get_registry_db),
-    device: Device = Depends(verify_device_not_revoked),
+    device: Device = Depends(mapper_sync_device),
 ):
     """Pull changes since cursor, scoped to device zones."""
     cursor = int(request.cursor) if request.cursor else 0
     limit = min(request.limit, 500)
 
     # Get changes since cursor
-    query = select(ChangeLog).where(ChangeLog.cursor > cursor).order_by(ChangeLog.cursor).limit(limit + 1)
+    query = select(ChangeLog).where(ChangeLog.cursor > cursor, ChangeLog.device_id == device.id).order_by(ChangeLog.cursor).limit(limit + 1)
     result = await db.execute(query)
     changes = result.scalars().all()
 
@@ -536,13 +517,25 @@ async def sync_pull(
     )
 
 
-@router.get("/status")
-async def sync_status(
+class DevicePendingCounts(BaseModel):
+    pendingOps: int = Field(ge=0)
+    pendingPhotos: int = Field(ge=0)
+    pendingConsents: int = Field(ge=0)
+    reportedAt: datetime
+
+
+@router.post("/status")
+async def report_sync_status(
+    counts: DevicePendingCounts,
     db: AsyncSession = Depends(get_registry_db),
-    device: Device = Depends(verify_device_not_revoked),
+    device: Device = Depends(mapper_sync_device),
 ):
-    """Report pending counts for device."""
-    return {
-        "pendingOps": device.pending_ops_count,
-        "pendingPhotos": device.pending_photos_count,
-    }
+    device.pending_ops_count = counts.pendingOps
+    device.pending_photos_count = counts.pendingPhotos
+    device.pending_consents_count = counts.pendingConsents
+    device.pending_reported_at = counts.reportedAt
+    device.last_seen_at = func.now()
+    latest_seq = await db.scalar(select(func.max(SyncOperation.seq)).where(SyncOperation.device_id == device.id))
+    cursor = await db.scalar(select(func.max(ChangeLog.cursor)).where(ChangeLog.device_id == device.id))
+    await db.commit()
+    return {"deviceStatus": "active", "lastAppliedSeq": latest_seq or 0, "serverCursor": str(cursor or 0)}

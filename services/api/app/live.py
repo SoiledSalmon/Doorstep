@@ -1,187 +1,156 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query, WebSocket, WebSocketDisconnect
+"""Cursor-based event replay over HTTP and WebSockets."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from pydantic import BaseModel, Field
-from typing import Optional, List
-import uuid
-import json
-from datetime import datetime, timezone
 
-from app.database import get_registry_db
-from app.security import get_current_account, require_staff
-from app.models import LiveEvent, Account, AccountRole
-from app.errors import ErrorCode
+from app.database import RegistrySessionLocal, get_registry_db
+from app.models import Account, AccountRole, LiveEvent, LiveTicket
+from app.security import require_role
 
-router = APIRouter(prefix="/live", tags=["live"])
+router = APIRouter(tags=["live"])
+CONSOLE_ROLES = (AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
+require_console = require_role(*CONSOLE_ROLES)
+PAGE_SIZE = 100
 
 
-class LiveTicketResponse(BaseModel):
-    ticket: str
-    cursor: int
+def digest(token: str) -> str:
+    return sha256(token.encode("utf-8")).hexdigest()
 
 
-class LiveEventResponse(BaseModel):
-    cursor: int
-    eventType: str
-    payload: dict
+async def latest_cursor(db: AsyncSession) -> int:
+    return await db.scalar(select(func.max(LiveEvent.cursor))) or 0
 
 
-# In-memory connection manager (in production, use Redis pub/sub)
-active_connections: dict[int, list[WebSocket]] = {}
-
-
-@router.post("/tickets", response_model=LiveTicketResponse)
-async def create_live_ticket(
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_staff),
-):
-    """Get a WebSocket ticket for live events."""
-    # Get current max cursor
-    cursor_result = await db.execute(select(func.max(LiveEvent.cursor)))
-    cursor = cursor_result.scalar() or 0
-
-    # Generate ticket (in production, signed JWT with cursor and roles)
-    ticket = uuid.uuid4().hex[:32]
-
-    return LiveTicketResponse(ticket=ticket, cursor=cursor)
-
-
-@router.websocket("/ws")
-async def live_websocket(
-    websocket: WebSocket,
-    ticket: str = Query(...),
-    cursor: int = Query(0),
-    db: AsyncSession = Depends(get_registry_db),
-):
-    """WebSocket for live events with replay (DS-03)."""
-    # In production, validate ticket and extract roles/cursor
-    # For now, accept all connections
-
-    await websocket.accept()
-
-    # Send hello with current cursor
-    hello = {
-        "type": "hello",
-        "cursor": cursor,
-        "serverTime": datetime.now(timezone.utc).isoformat(),
-    }
-    await websocket.send_json(hello)
-
-    # Replay missed events
-    if cursor > 0:
-        result = await db.execute(
-            select(LiveEvent)
-            .where(LiveEvent.cursor > cursor)
-            .order_by(LiveEvent.cursor)
-        )
-        events = result.scalars().all()
-
-        for event in events:
-            await websocket.send_json({
-                "type": "event",
-                "cursor": event.cursor,
-                "eventType": event.event_type,
-                "payload": event.payload,
-            })
-
-    # Register connection
-    connection_id = id(websocket)
-    if connection_id not in active_connections:
-        active_connections[connection_id] = []
-    active_connections[connection_id].append(websocket)
-
-    try:
-        while True:
-            # Wait for ping/pong or client messages
-            data = await websocket.receive_json()
-            if data.get("type") == "ping":
-                await websocket.send_json({"type": "pong", "timestamp": datetime.now(timezone.utc).isoformat()})
-            elif data.get("type") == "ack":
-                # Client acknowledged receipt up to cursor
-                pass
-
-    except WebSocketDisconnect:
-        pass
-    finally:
-        if connection_id in active_connections:
-            active_connections[connection_id].remove(websocket)
-            if not active_connections[connection_id]:
-                del active_connections[connection_id]
-
-
-async def broadcast_live_event(event_type: str, payload: dict, roles: List[str] = None):
-    """Broadcast a live event to all connected clients with matching roles."""
-    # In production, this would use Redis pub/sub across workers
-    # For now, store in DB and notify connected clients
-
-    async with get_registry_db() as db:
-        cursor_result = await db.execute(select(func.max(LiveEvent.cursor)))
-        cursor = (cursor_result.scalar() or 0) + 1
-
-        event = LiveEvent(
-            cursor=cursor,
-            event_type=event_type,
-            payload=payload,
-            roles=roles or [],
-        )
-        db.add(event)
-        await db.commit()
-
-    # Send to WebSocket connections
-    message = {
-        "type": "event",
-        "cursor": cursor,
-        "eventType": event_type,
-        "payload": payload,
-    }
-
-    for conn_list in active_connections.values():
-        for ws in conn_list:
-            try:
-                await ws.send_json(message)
-            except Exception:
-                pass
-
-
-@router.get("/events", response_model=List[LiveEventResponse])
-async def get_events(
-    cursor: int = Query(0),
-    limit: int = Query(100, le=1000),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_staff),
-):
-    """REST endpoint for live events (same stream as WebSocket)."""
-    result = await db.execute(
+async def read_events(db: AsyncSession, role: AccountRole, after: int, limit: int):
+    query = (
         select(LiveEvent)
-        .where(LiveEvent.cursor > cursor)
+        .where(
+            LiveEvent.cursor > after,
+            or_(LiveEvent.roles == [], LiveEvent.roles.contains([role.value])),
+        )
         .order_by(LiveEvent.cursor)
         .limit(limit)
     )
-    events = result.scalars().all()
-
-    return [
-        LiveEventResponse(
-            cursor=e.cursor,
-            eventType=e.event_type,
-            payload=e.payload,
-        )
-        for e in events
-    ]
+    return (await db.scalars(query)).all()
 
 
-# Event types emitted by the system:
-# - incident.created
-# - incident.acknowledged
-# - incident.assigned
-# - incident.reached
-# - incident.couldnt_find
-# - incident.cancelled
-# - incident.escalated
-# - incident.lock_changed
-# - system.public_address_changed
-# - task.created
-# - task.completed
-# - grievance.created
-# - grievance.confirmed
-# - structure.approved
-# - structure.retired
+def serialize(event: LiveEvent) -> dict:
+    return {
+        "cursor": event.cursor,
+        "type": event.event_type,
+        "occurredAt": event.created_at.isoformat(),
+        "data": event.payload,
+    }
+
+
+async def append_event(db: AsyncSession, event_type: str, data: dict, roles=CONSOLE_ROLES):
+    """Append an ID/status event in the transaction that changes its source record."""
+    # Allocate cursors under a transaction lock so they become visible in order.
+    await db.execute(text("LOCK TABLE live_events IN SHARE ROW EXCLUSIVE MODE"))
+    db.add(LiveEvent(
+        cursor=await latest_cursor(db) + 1,
+        event_type=event_type,
+        payload=data,
+        roles=[role.value for role in roles],
+    ))
+    await db.flush()
+
+
+@router.post("/live/tickets", status_code=201)
+async def create_live_ticket(
+    db: AsyncSession = Depends(get_registry_db),
+    account: Account = Depends(require_console),
+):
+    now = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(32)
+    expires = now + timedelta(seconds=45)
+    await db.execute(delete(LiveTicket).where(LiveTicket.expires_at <= now))
+    db.add(LiveTicket(token_hash=digest(token), account_id=account.id, role=account.role, expires_at=expires))
+    await db.commit()
+    return {"ticket": token, "expiresAt": expires}
+
+
+async def consume_ticket(db: AsyncSession, token: str):
+    statement = (
+        delete(LiveTicket)
+        .where(LiveTicket.token_hash == digest(token), LiveTicket.expires_at > func.now())
+        .returning(LiveTicket.account_id, LiveTicket.role)
+    )
+    ticket = (await db.execute(statement)).one_or_none()
+    await db.commit()
+    return ticket
+
+
+@router.websocket("/live")
+async def live_websocket(websocket: WebSocket, ticket: str = Query(""), cursor: str | None = Query(None)):
+    await websocket.accept()
+    async with RegistrySessionLocal() as db:
+        claimed = await consume_ticket(db, ticket)
+        if claimed is None:
+            await websocket.close(code=4401)
+            return
+        account_id, role = claimed
+        account = await db.get(Account, account_id)
+        if account is None or account.disabled:
+            await websocket.close(code=4401)
+            return
+        if account.role != role or account.role not in CONSOLE_ROLES:
+            await websocket.close(code=4403)
+            return
+        latest = await latest_cursor(db)
+
+    try:
+        after = latest if cursor is None else int(cursor)
+        if not 0 <= after <= latest:
+            raise ValueError
+    except ValueError:
+        await websocket.close(code=4409)
+        return
+
+    await websocket.send_json({"type": "hello", "serverCursor": latest, "replayFrom": after})
+    next_ping = asyncio.get_running_loop().time() + 20
+    try:
+        while True:
+            async with RegistrySessionLocal() as db:
+                account = await db.get(Account, account_id)
+                if account is None or account.disabled:
+                    await websocket.close(code=4401)
+                    return
+                if account.role != role or account.role not in CONSOLE_ROLES:
+                    await websocket.close(code=4403)
+                    return
+                events = await read_events(db, role, after, PAGE_SIZE)
+            for event in events:
+                await websocket.send_json({"type": "event", "event": serialize(event)})
+                after = event.cursor
+            if len(events) == PAGE_SIZE:
+                continue
+            now = asyncio.get_running_loop().time()
+            if now >= next_ping:
+                await websocket.send_json({"type": "ping"})
+                next_ping = now + 20
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=1)
+            except TimeoutError:
+                continue
+    except WebSocketDisconnect:
+        return
+
+
+@router.get("/events")
+async def get_events(
+    after: int = Query(ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_registry_db),
+    account: Account = Depends(require_console),
+):
+    latest = await latest_cursor(db)
+    if after > latest:
+        raise HTTPException(422, detail="CURSOR_INVALID")
+    events = await read_events(db, account.role, after, limit)
+    return {"events": [serialize(event) for event in events], "latestCursor": latest}

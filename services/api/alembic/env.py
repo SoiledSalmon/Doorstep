@@ -21,7 +21,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Set the SQLAlchemy URL from settings
-config.set_main_option("sqlalchemy.url", settings.registry_db_url.replace("asyncpg", "psycopg2"))
+config.set_main_option("sqlalchemy.url", settings.registry_db_url)
 
 # add your model's MetaData object here
 # for 'autogenerate' support

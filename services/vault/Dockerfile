@@ -26,7 +26,6 @@ USER appuser
 
 EXPOSE 8100
 
-HEALTHCHECK --interval=10s --timeout=5s --retries=5 \
-    CMD curl -f http://localhost:8100/health || exit 1
+HEALTHCHECK --interval=10s --timeout=5s --retries=5 CMD curl -f http://localhost:8100/health || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn --no-access-log app.main:app --host 0.0.0.0 --port 8100"]
