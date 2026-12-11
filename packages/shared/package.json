@@ -1,0 +1,15 @@
+{
+  "name": "@doorstep/shared",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./codes": "./src/codes.ts",
+    "./test-number": "./src/test-number.ts",
+    "./errors": "./src/errors.ts",
+    "./api-types": "./src/api-types.ts"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.14.0"
+  }
+}

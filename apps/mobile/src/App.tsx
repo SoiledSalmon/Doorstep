@@ -1,0 +1,149 @@
+import { useEffect, useState } from 'react';
+import { Button, Linking, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as SecureStore from 'expo-secure-store';
+import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
+import { createDoorstepClient } from '@doorstep/shared/api';
+import { messageForError } from '@doorstep/shared/errors';
+import { initializeDatabase, countPending } from './storage/database';
+import { serverOrigin } from './server';
+
+const savedServerKey = 'doorstep.server';
+const sessionKey = 'doorstep.staff-session';
+const mockOrigin = process.env.EXPO_PUBLIC_API_ORIGIN ?? (__DEV__ ? 'http://10.0.2.2:4010' : '');
+
+function Doorstep() {
+  const db = useSQLiteContext();
+  const [mode, setMode] = useState<'Mapper' | 'Resident'>('Mapper');
+  const [origin, setOrigin] = useState(mockOrigin);
+  const [address, setAddress] = useState('');
+  const [status, setStatus] = useState('Enter or scan your server address.');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [signedIn, setSignedIn] = useState('');
+  const [pending, setPending] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [permission, requestPermission] = useCameraPermissions();
+
+  async function acceptServer(input: string) {
+    try {
+      const selected = serverOrigin(input);
+      await SecureStore.setItemAsync(savedServerKey, selected);
+      setOrigin(selected);
+      setScanning(false);
+    } catch {
+      setStatus('Enter a valid Doorstep server address.');
+    }
+  }
+
+  useEffect(() => {
+    const receiveUrl = (url: string | null) => {
+      if (url?.startsWith('doorstep://server?')) void acceptServer(url);
+    };
+    void Linking.getInitialURL().then(async url => {
+      if (url?.startsWith('doorstep://server?')) {
+        await acceptServer(url);
+        return;
+      }
+      const saved = await SecureStore.getItemAsync(savedServerKey);
+      if (saved) setOrigin(saved);
+    }).catch(() => setStatus('Could not load your saved server address.'));
+    const subscription = Linking.addEventListener('url', ({ url }) => receiveUrl(url));
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    countPending(db).then(setPending).catch(() => setStatus('Could not read the local queues.'));
+  }, [db]);
+
+  useEffect(() => {
+    if (!origin) return;
+    const controller = new AbortController();
+    setAddress(origin);
+    setStatus('Checking serverÃ¢â‚¬Â¦');
+    setSignedIn('');
+    SecureStore.getItemAsync(sessionKey).then(raw => {
+      if (raw && !controller.signal.aborted) {
+        const saved = JSON.parse(raw);
+        if (saved.origin === origin) setSignedIn(saved.session.account.username);
+      }
+    }).catch(() => setStatus('Could not load the saved session.'));
+    createDoorstepClient(origin).GET('/health', { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) {
+        setStatus(data ? 'Connected to Doorstep.' : 'Server unavailable. Check or rescan the address.');
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setStatus('Server unavailable. Check or rescan the address.');
+    });
+    return () => controller.abort();
+  }, [origin]);
+
+  async function signIn() {
+    setBusy(true);
+    try {
+      const { data, error } = await createDoorstepClient(origin).POST('/auth/login', {
+        body: { username: username.trim(), password },
+      });
+      if (!data) {
+        setStatus(messageForError(error?.error?.code));
+        return;
+      }
+      await SecureStore.setItemAsync(sessionKey, JSON.stringify({ origin, session: data }));
+      setSignedIn(data.account.username);
+      setStatus('Signed in.');
+    } catch {
+      setStatus('Could not sign in. Check the connection and retry.');
+    } finally {
+      setPassword('');
+      setBusy(false);
+    }
+  }
+
+  async function openScanner() {
+    if (permission?.granted || (await requestPermission()).granted) {
+      setScanning(true);
+    } else {
+      setStatus('Camera permission is required to scan. You can enter the address instead.');
+    }
+  }
+
+  return (
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <Text accessibilityRole="header">Doorstep Ã‚Â· {mode}</Text>
+      <Text accessibilityLiveRegion="polite">{status}</Text>
+      {pending !== undefined && <Text>{pending} items not synced</Text>}
+      <Button title="Mapper" onPress={() => setMode('Mapper')} />
+      <Button title="Resident" onPress={() => setMode('Resident')} />
+      <TextInput accessibilityLabel="Server address" value={address} onChangeText={setAddress}
+        autoCapitalize="none" autoCorrect={false} placeholder="Server address" style={styles.input} />
+      <Button title="Save server address" disabled={busy || !address.trim()} onPress={() => void acceptServer(address)} />
+      <Button title={scanning ? 'Close scanner' : 'Scan server QR'}
+        onPress={() => scanning ? setScanning(false) : void openScanner()} />
+      {scanning && <CameraView style={styles.camera} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+        onBarcodeScanned={({ data }) => void acceptServer(data)} />}
+      {mode === 'Mapper' && (signedIn ? <Text>Signed in as {signedIn}</Text> : <View style={styles.form}>
+        <TextInput accessibilityLabel="Username" value={username} onChangeText={setUsername}
+          placeholder="Username" autoCapitalize="none" style={styles.input} />
+        <TextInput accessibilityLabel="Password" value={password} onChangeText={setPassword}
+          placeholder="Password" secureTextEntry style={styles.input} />
+        <Button title="Sign in" disabled={busy || !origin || !username.trim() || !password} onPress={() => void signIn()} />
+      </View>)}
+    </ScrollView>
+  );
+}
+
+export default function App() {
+  return (
+    <SQLiteProvider databaseName="doorstep.sqlite" onInit={initializeDatabase}>
+      <Doorstep />
+    </SQLiteProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 12 },
+  input: { borderWidth: 1, borderColor: '#777', borderRadius: 6, padding: 10 },
+  form: { gap: 12 },
+  camera: { height: 240 },
+});

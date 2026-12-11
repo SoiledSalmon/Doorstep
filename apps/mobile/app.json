@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Doorstep",
+    "slug": "doorstep",
+    "scheme": "doorstep",
+    "platforms": [
+      "android"
+    ],
+    "android": {
+      "package": "org.doorstep.mobile"
+    }
+  }
+}

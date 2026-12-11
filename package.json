@@ -1,0 +1,21 @@
+{
+  "name": "doorstep",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "gen:api": "openapi-typescript api/openapi.yaml -o packages/shared/src/api-types.ts",
+    "typecheck": "tsc --noEmit",
+    "mock": "node scripts/prepare-mock.mjs && prism mock build/mock-openapi.json --host 0.0.0.0 --port 4010",
+    "test": "node --test packages/shared/test/*.test.mts",
+    "test:mock": "node scripts/prepare-mock.mjs && node scripts/smoke-mock.mjs"
+  },
+  "devDependencies": {
+    "@stoplight/prism-cli": "^5.15.0",
+    "openapi-typescript": "^7.10.0",
+    "typescript": "^5.9.0",
+    "yaml": "^2.8.0"
+  }
+}
