@@ -59,7 +59,7 @@ class SyncPushResponse(BaseModel):
 
 class SyncPullRequest(BaseModel):
     cursor: Optional[str] = None
-    limit: int = 100
+    limit: int = Field(100, ge=1, le=500)
 
 
 class SyncPullResponse(BaseModel):
@@ -484,9 +484,14 @@ async def sync_pull(
     db: AsyncSession = Depends(get_registry_db),
     device: Device = Depends(mapper_sync_device),
 ):
-    """Pull changes since cursor, scoped to device zones."""
-    cursor = int(request.cursor) if request.cursor else 0
-    limit = min(request.limit, 500)
+    """Pull the requesting device's changes after its cursor."""
+    try:
+        cursor = int(request.cursor) if request.cursor is not None else 0
+        if not 0 <= cursor < 2**63:
+            raise ValueError
+    except ValueError:
+        return error_response("CURSOR_INVALID", status_code=422)
+    limit = request.limit
 
     # Get changes since cursor
     query = select(ChangeLog).where(ChangeLog.cursor > cursor, ChangeLog.device_id == device.id).order_by(ChangeLog.cursor).limit(limit + 1)

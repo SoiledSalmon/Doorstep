@@ -7,7 +7,7 @@ import uuid
 
 from app.database import get_registry_db
 from app.security import get_current_account, require_admin, require_staff
-from app.models import Zone, AccessPoint, Structure, StructureStatus, Account
+from app.models import Zone, AccessPoint, Structure, StructureStatus, Account, ChangeLog
 from app.errors import ErrorCode
 
 router = APIRouter(prefix="/zones", tags=["zones"])
@@ -60,13 +60,15 @@ async def list_zones(
 @router.get("/{zone_id}/package", response_model=ZonePackageResponse)
 async def get_zone_package(
     zone_id: str,
-    cursor: Optional[str] = Query(None, description="Cursor for pagination"),
     limit: int = Query(100, le=500),
     db: AsyncSession = Depends(get_registry_db),
     account: Account = Depends(require_staff),
 ):
     """Get zone package with candidates and confirmed structures."""
     zone_uuid = uuid.UUID(zone_id)
+
+    # Read the cursor first so a concurrent write cannot be skipped by the next pull.
+    cursor_val = str(await db.scalar(select(func.max(ChangeLog.cursor))) or 0)
 
     # Get zone
     result = await db.execute(select(Zone).where(Zone.id == zone_uuid))
@@ -93,9 +95,6 @@ async def get_zone_package(
     ).order_by(Structure.created_at.desc()).limit(limit)
     result = await db.execute(query)
     confirmed = result.scalars().all()
-
-    # Build cursor (simplified - using latest structure ID)
-    cursor_val = cursor or str(uuid.uuid4())
 
     return ZonePackageResponse(
         zone=ZoneResponse(

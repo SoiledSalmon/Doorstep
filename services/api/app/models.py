@@ -342,7 +342,7 @@ class SyncOperation(Base):
     device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
     client_op_id = Column(UUID(as_uuid=True), nullable=False, index=True)
     seq = Column(BigInteger, nullable=False)
-    op_type = Column(SQLEnum(SyncOpType), nullable=False)
+    op_type = Column(SQLEnum(SyncOpType, values_callable=lambda members: [member.value for member in members]), nullable=False)
     payload = Column(JSONB, nullable=False)
     result_status = Column(SQLEnum(SyncOpStatus), nullable=True)
     result_payload = Column(JSONB, nullable=True)

@@ -40,4 +40,3 @@ async def init_db():
 
 async def close_db():
     await registry_engine.dispose()
-    await vault_engine.dispose()
