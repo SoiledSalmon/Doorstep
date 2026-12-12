@@ -5,6 +5,7 @@ import { messageForError } from '@doorstep/shared/errors';
 import { subscribeToEvents } from './live';
 import { Review } from './Review';
 import { GraphReview } from './GraphReview';
+import { DispatchQueue } from './DispatchQueue';
 import './styles.css';
 
 const origin = import.meta.env.DEV ? 'http://localhost:4010' : window.location.origin;
@@ -16,7 +17,7 @@ function Console() {
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState('');
   const [connection, setConnection] = useState('');
-  const [lastIncident, setLastIncident] = useState<string>();
+  const [dispatchRevision, setDispatchRevision] = useState(0);
   const [reviewRevision, setReviewRevision] = useState(0);
   const [graphRevision, setGraphRevision] = useState(0);
   const [panel, setPanel] = useState<'review' | 'graph'>('review');
@@ -26,15 +27,12 @@ function Console() {
     return subscribeToEvents(origin, token, event => {
       if (event.type.startsWith('graph.')) setGraphRevision(value => value + 1);
       if (event.type.startsWith('review.')) setReviewRevision(value => value + 1);
-      if (event.type === 'incident.created' && event.data.incidentId) {
-        setLastIncident(event.data.incidentId);
-      }
+      if (event.type.startsWith('incident.')) setDispatchRevision(value => value + 1);
     }, state => {
       setConnection(state);
       if (state === 'sign-in-required') {
         setAccount(undefined);
         setToken('');
-        setLastIncident(undefined);
         setStatus('Sign in again to resume live updates.');
       }
     });
@@ -76,7 +74,8 @@ function Console() {
         <>
           <p>Signed in as {account.username} · {account.role}</p>
           {connection && <p role="status">Live updates · {connection.replaceAll('-', ' ')}</p>}
-          {lastIncident && account.role !== 'reviewer' && <p>Latest incident {lastIncident}</p>}
+          {(account.role === 'admin' || account.role === 'dispatcher') &&
+            <DispatchQueue origin={origin} token={token} revision={dispatchRevision} />}
           {(account.role === 'reviewer' || account.role === 'admin') &&
             <>
               <nav aria-label="Reviewer tools">

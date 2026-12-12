@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Text, TextInput, View } from 'react-native';
+import { Alert, Button, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { queueBuildingPhoto } from './mapper-photos';
 import * as Location from 'expo-location';
@@ -218,6 +218,18 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
     onSaved();
   }
 
+  async function showClaim(unitId: string) {
+    const { session } = await online();
+    const { data, error } = await createDoorstepClient(origin).POST('/units/{unitId}/claim-codes', {
+      headers: { Authorization: 'Bearer ' + session.accessToken },
+      params: { path: { unitId }, header: { 'Idempotency-Key': randomUUID() } },
+    });
+    if (!data) throw new MapperRequestError(error?.error?.code);
+    Alert.alert('Claim code ' + data.claimCode, 'Give this one-time code to the resident. It expires at ' +
+      new Date(data.expiresAt).toLocaleTimeString() + '.');
+  }
+
+  const registered = snapshot?.structures.find(building => building.id === selected && building.code);
   const buildings = snapshot ? [
     ...pendingBuildings.filter(item => item.zoneId === snapshot.zone.id),
     ...snapshot.structures.filter(item => item.status !== 'candidate').map(item =>
@@ -259,6 +271,8 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
               title={entrance.label + (unitEntrance === entrance.id ? ' (selected)' : '')}
               onPress={() => setUnitEntrance(entrance.id)} />
           )}
+          {registered?.units.filter(unit => unit.status === 'active').map(unit => <Button key={unit.id}
+            title={'Issue a claim for unit ' + unit.number} disabled={busy} onPress={() => void run(() => showClaim(unit.id))} />)}
           <Button title="Save unit" disabled={busy || !unitNumber} onPress={() => void run(captureUnit)} />
         </>}
         <Button title="Add building photo" disabled={busy || !selected || photoOpen} onPress={() => void run(openPhoto)} />

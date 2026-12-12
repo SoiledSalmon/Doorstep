@@ -6,6 +6,7 @@ import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypt
 import type { components } from '@doorstep/shared/api-types';
 import { databaseName } from './walk-recording';
 import { MapperWorkspace } from './MapperWorkspace';
+import { ResidentWorkspace } from './ResidentWorkspace';
 import { MapperRequestError, refreshMapper } from './mapper-sync';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { createDoorstepClient } from '@doorstep/shared/api';
@@ -32,13 +33,22 @@ function Doorstep() {
   const [pending, setPending] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [scannedClaim, setScannedClaim] = useState<string>();
   const [permission, requestPermission] = useCameraPermissions();
 
   async function acceptServer(input: string) {
     try {
-      const selected = serverOrigin(input);
+      const url = new URL(input.trim());
+      const claim = url.protocol === 'doorstep:' && url.hostname === 'claim';
+      const claimCode = claim ? url.searchParams.get('c') : undefined;
+      if (claim && !/^\d{6}$/.test(claimCode ?? '')) throw new Error('Invalid claim');
+      const selected = serverOrigin(claim ? (url.searchParams.get('s') ?? '') : input);
       await SecureStore.setItemAsync(savedServerKey, selected);
       setOrigin(selected);
+      if (claimCode) {
+        setScannedClaim(claimCode);
+        setMode('Resident');
+      }
       setScanning(false);
     } catch {
       setStatus('Enter a valid Doorstep server address.');
@@ -47,10 +57,10 @@ function Doorstep() {
 
   useEffect(() => {
     const receiveUrl = (url: string | null) => {
-      if (url?.startsWith('doorstep://server?')) void acceptServer(url);
+      if (url && (url.startsWith('doorstep://server?') || url.startsWith('doorstep://claim?'))) void acceptServer(url);
     };
     void Linking.getInitialURL().then(async url => {
-      if (url?.startsWith('doorstep://server?')) {
+      if (url && (url.startsWith('doorstep://server?') || url.startsWith('doorstep://claim?'))) {
         await acceptServer(url);
         return;
       }
@@ -191,10 +201,11 @@ function Doorstep() {
       <TextInput accessibilityLabel="Server address" value={address} onChangeText={setAddress}
         autoCapitalize="none" autoCorrect={false} placeholder="Server address" style={styles.input} />
       <Button title="Save server address" disabled={busy || !address.trim()} onPress={() => void acceptServer(address)} />
-      <Button title={scanning ? 'Close scanner' : 'Scan server QR'}
+      <Button title={scanning ? 'Close scanner' : mode === 'Resident' ? 'Scan server or claim QR' : 'Scan server QR'}
         onPress={() => scanning ? setScanning(false) : void openScanner()} />
       {scanning && <CameraView style={styles.camera} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={({ data }) => void acceptServer(data)} />}
+      {mode === 'Resident' && origin && !scanning && <ResidentWorkspace key={origin} origin={origin} scannedClaim={scannedClaim} />}
       {mode === 'Mapper' && (enrollment && enrollment.origin === origin ? <View style={styles.form}>
         <Text>Signed in as {enrollment.session.account.username}</Text>
         {!scanning && <MapperWorkspace key={enrollment.deviceId} origin={origin} deviceId={enrollment.deviceId}
