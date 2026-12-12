@@ -49,3 +49,27 @@ def structure_detail(record):
         "units": [unit_data(item) for item in record.units],
         "photoIds": [item.id for item in record.photos if not item.deleted_at],
     }
+
+
+
+def retired_code_data(record):
+    return {"code": record.code, "reason": record.reason, "replacementCode": record.replacement_code,
+            "retiredAt": record.retired_at}
+
+
+
+def service_data(record):
+    return {"id": record.id, "structureId": record.structure_id, "unitId": record.unit_id, "type": record.type,
+            "source": record.source, "supplyHours": record.supply_hours, "quality": record.quality,
+            "sharedWithCount": record.shared_with_count, "status": "archived" if record.archived_at else "active",
+            "lastVerified": record.last_verified, "verificationMethod": record.verification_method}
+
+
+def zone_data(zone):
+    return {"id": zone.id, "name": zone.name, "codePrefix": zone.code_prefix, "boundary": zone.boundary,
+            "createdAt": zone.created_at, "updatedAt": zone.updated_at or zone.created_at}
+
+
+def access_point_data(point):
+    return {"id": point.id, "zoneId": point.zone_id, "label": point.label, "kind": point.kind,
+            "location": point.location, "status": "archived" if point.archived_at else "active"}

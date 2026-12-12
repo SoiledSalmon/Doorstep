@@ -27,7 +27,9 @@ from app.sync_payloads import validated_payload
 from app.code_module import detect_duplicates, create_duplicate_candidate
 from app.live import append_event
 from app.zone_scope import assigned_zones
-from app.registry_data import entrance_data, photo_data, structure_data, unit_data, version
+from app.registry_edits import apply_mapper_edit
+from app.service_records import locate_service, upsert_service, verify_service
+from app.registry_data import access_point_data, zone_data, service_data, retired_code_data, entrance_data, photo_data, structure_data, unit_data, version
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -171,31 +173,7 @@ async def handle_candidate_reject(db, device, payload, client_op_id):
 
 
 async def handle_structure_update(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
-    """Handle structure.update operation with field-level merge (B2.10)."""
-    structure_id = uuid.UUID(payload["id"])
-    result = await db.execute(select(Structure).where(Structure.id == structure_id))
-    structure = result.scalar_one_or_none()
-
-    if not structure:
-        return {"error": "Structure not found"}
-
-    # Check if structure was merged or retired (SY-06)
-    if structure.merged_into:
-        # Send to review queue
-        return {"status": "sent_for_review", "reason": "merged", "mergedInto": str(structure.merged_into)}
-    if structure.status == StructureStatus.retired:
-        return {"status": "sent_for_review", "reason": "retired"}
-
-    # Field-level merge: later receipt wins per field
-    # For simplicity, we apply all fields; in production, track per-field versions
-    updatable_fields = ["footprint", "centroid", "material", "floors", "colour", "landmarkName"]
-    for field in updatable_fields:
-        if field in payload:
-            setattr(structure, field, payload[field])
-
-    structure.updated_at = func.now()
-    await db.flush()
-    return {"id": str(structure.id), "status": "applied"}
+    return await apply_mapper_edit(db, device, payload)
 
 
 async def handle_structure_delete(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
@@ -207,7 +185,8 @@ async def handle_structure_delete(db: AsyncSession, device: Device, payload: dic
     if not structure:
         return {"error": "Structure not found"}
 
-    # Soft delete by marking retired
+    if structure.code or structure.status == StructureStatus.confirmed:
+        return {"error": "VERSION_CONFLICT"}
     structure.status = StructureStatus.retired
     structure.updated_at = func.now()
     await db.flush()
@@ -364,6 +343,9 @@ async def handle_unit_delete(db: AsyncSession, device: Device, payload: dict, cl
 
 async def handle_service_create(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
     """Handle service.create operation."""
+    unit = await db.get(Unit, uuid.UUID(payload["unitId"]))
+    if not unit or unit.structure_id != uuid.UUID(payload["structureId"]) or unit.status != "active":
+        return {"error": "NOT_FOUND"}
     service = ServiceRecord(
         id=uuid.UUID(payload["id"]),
         structure_id=uuid.UUID(payload["structureId"]),
@@ -407,7 +389,7 @@ async def handle_service_delete(db: AsyncSession, device: Device, payload: dict,
     if not service:
         return {"error": "Service record not found"}
 
-    await db.delete(service)
+    service.archived_at = datetime.now(timezone.utc)
     await db.flush()
     return {"id": str(service_id), "status": "deleted"}
 
@@ -573,6 +555,8 @@ OP_HANDLERS = {
     SyncOpType.unit_create: handle_unit_create,
     SyncOpType.unit_update: handle_unit_update,
     SyncOpType.unit_delete: handle_unit_delete,
+    SyncOpType.service_record_upsert: lambda db, device, payload, op_id: upsert_service(db, payload),
+    SyncOpType.service_record_verify: lambda db, device, payload, op_id: verify_service(db, payload),
     SyncOpType.service_create: handle_service_create,
     SyncOpType.service_update: handle_service_update,
     SyncOpType.service_delete: handle_service_delete,
@@ -658,7 +642,10 @@ async def sync_push(
                     if zone_id is not None and zone_id not in zones:
                         details = {"error": "ZONE_NOT_ASSIGNED"}
                     else:
-                        details = await OP_HANDLERS[operation_type](db, device, payload, operation_id)
+                        callbacks_payload = {**payload, "recordedAt": operation.capturedAt.isoformat()} if (
+                            operation_type == SyncOpType.structure_update and operation.capturedAt and operation.capturedAt.tzinfo
+                        ) else payload
+                        details = await OP_HANDLERS[operation_type](db, device, callbacks_payload, operation_id)
                     if details.get("status") == "sent_for_review":
                         outcome = SyncOpStatus.sent_for_review
                     elif "error" not in details:
@@ -685,7 +672,7 @@ async def sync_push(
                 new_data={"opType": operation_type.value, "payload": payload},
                 device_id=device.id, sync_op_id=op.id,
             ))
-            if operation_type == SyncOpType.task_complete and details.get("structureId"):
+            if operation_type in (SyncOpType.task_complete, SyncOpType.service_record_verify) and details.get("structureId"):
                 cursor += 1
                 db.add(ChangeLog(cursor=cursor, zone_id=zone_id, table_name="structures",
                                  record_id=uuid.UUID(details["structureId"]), operation="UPDATE", device_id=device.id))
@@ -757,6 +744,13 @@ async def capture_zone(db, operation, payload):
             structure = await db.get(Structure, entrance.structure_id) if entrance else None
             return structure.zone_id if structure else None
         return None
+    if operation == SyncOpType.service_record_upsert:
+        structure, _ = await locate_service(db, payload)
+        return structure.zone_id if structure else None
+    if operation == SyncOpType.service_record_verify or kind == "service" and operation != SyncOpType.service_create:
+        record = await db.get(ServiceRecord, uuid.UUID(payload.get("serviceRecordId") or payload["id"]))
+        structure = await db.get(Structure, record.structure_id) if record else None
+        return structure.zone_id if structure else None
     if operation == SyncOpType.task_complete:
         task = await db.get(Task, uuid.UUID(payload["taskId"]))
         if task and task.zone_id:
@@ -774,11 +768,15 @@ async def capture_zone(db, operation, payload):
 
 
 DIRECT_ENTITIES = {
+    "zones": ("zone", Zone, zone_data),
+    "access_points": ("access_point", AccessPoint, access_point_data),
     "structures": ("structure", Structure, structure_data),
     "entrances": ("entrance", Entrance, entrance_data),
     "units": ("unit", Unit, unit_data),
     "photos": ("photo", Photo, photo_data),
     "tasks": ("task", Task, package_task),
+    "retired_codes": ("retired_code", RetiredCode, retired_code_data),
+    "service_records": ("service_record", ServiceRecord, service_data),
 }
 
 
@@ -798,6 +796,8 @@ SYNC_ENTITIES = {
     "unit.delete": ("unit", Unit, unit_data),
     "photo.attach": ("photo", Photo, photo_data),
     "task.complete": ("task", Task, package_task),
+    "service_record.upsert": ("service_record", ServiceRecord, service_data),
+    "service_record.verify": ("service_record", ServiceRecord, service_data),
 }
 
 
@@ -837,9 +837,11 @@ async def pull_changes(
         record = await db.get(model, entity_id)
         archived = entry.operation == "DELETE" or record is None or operation in {SyncOpType.structure_delete, SyncOpType.unit_delete, SyncOpType.candidate_reject} or (
             isinstance(record, Photo) and record.deleted_at is not None
-        ) or (isinstance(record, Task) and record.assigned_to not in (None, device.account_id))
+        ) or (isinstance(record, ServiceRecord) and record.archived_at is not None) or (isinstance(record, Task) and record.assigned_to not in (None, device.account_id))
         change = {"cursor": str(entry.cursor), "entityType": entity_type, "entityId": entity_id,
                   "action": "archive" if archived else "upsert"}
+        if isinstance(record, RetiredCode):
+            change["entityId"] = record.code
         if not archived:
             if isinstance(record, Task):
                 structure = await db.get(Structure, record.structure_id) if record.structure_id else None

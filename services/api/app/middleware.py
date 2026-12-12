@@ -26,6 +26,11 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path.removeprefix("/api/v1")
         # Skip paths that handle their own idempotency.
+        if path.startswith("/photos/") and (path.endswith("/flags") or request.method == "DELETE"):
+            return await call_next(request)
+        if path.startswith("/devices/") and path.endswith("/revoke"):
+            return await call_next(request)
+
         if path in {"/incidents", "/routes", "/public/reports", "/grievances", "/imagery/runs"} or path.startswith(
             ("/public/responder/", "/public/location-shares/", "/public/reports/", "/assignments/", "/grievances/")
         ):
@@ -42,6 +47,12 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if path in {"/residents/claims", "/sos"} or path.startswith("/residents/me/"):
             return await call_next(request)
         if path.startswith("/units/") and path.endswith(("/claim-codes", "/resident-bindings/revocation")):
+            return await call_next(request)
+        if path.startswith(("/access-points/", "/zones/")) and request.method in {"PATCH", "DELETE"}:
+            return await call_next(request)
+        if path.startswith("/structures/") and path.endswith(("/retirement", "/service-records/archive")):
+            return await call_next(request)
+        if path.startswith("/review/edits/") and path.endswith("/decision"):
             return await call_next(request)
         if path.startswith("/tasks/") and (request.method == "PATCH" or path.endswith("/evidence")):
             return await call_next(request)

@@ -50,6 +50,8 @@ class SyncOpType(str, enum.Enum):
     unit_create = "unit.create"
     unit_update = "unit.update"
     unit_delete = "unit.delete"
+    service_record_upsert = "service_record.upsert"
+    service_record_verify = "service_record.verify"
     service_create = "service.create"
     service_update = "service.update"
     service_delete = "service.delete"
@@ -161,6 +163,7 @@ class Device(Base):
 
 class Zone(Base):
     __tablename__ = "zones"
+    updated_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     name = Column(String(120), nullable=False)
     code_prefix = Column(String(2), nullable=False)
@@ -180,6 +183,7 @@ class AccountZone(Base):
 
 class AccessPoint(Base):
     __tablename__ = "access_points"
+    archived_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
     label = Column(String(120), nullable=False)
@@ -272,14 +276,15 @@ class Unit(Base):
 
 class ServiceRecord(Base):
     __tablename__ = "service_records"
+    archived_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
-    unit_id = Column(UUID(as_uuid=True), ForeignKey("units.id", ondelete="CASCADE"), nullable=False, index=True)
+    unit_id = Column(UUID(as_uuid=True), ForeignKey("units.id", ondelete="CASCADE"), nullable=True, index=True)
     type = Column(String(30), nullable=False)  # water, electricity, sanitation, etc.
     source = Column(String(40), nullable=False)  # shared_tap, grid, shared_toilet, etc.
-    supply_hours = Column(Integer, nullable=False)
-    quality = Column(String(20), nullable=False)  # good, fair, poor
-    shared_with_count = Column(Integer, nullable=False, default=0)
+    supply_hours = Column(Float, nullable=True)
+    quality = Column(String(20), nullable=True)  # good, fair, poor
+    shared_with_count = Column(Integer, nullable=True, default=0)
     last_verified = Column(DateTime(timezone=True), nullable=True)
     verification_method = Column(String(40), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -391,6 +396,23 @@ class ChangeLog(Base):
     device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     sync_op_id = Column(UUID(as_uuid=True), ForeignKey("sync_operations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class StructureFieldEdit(Base):
+    __tablename__ = "structure_field_edits"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
+    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
+    original_id = Column(UUID(as_uuid=True), nullable=False)
+    field = Column(String(32), nullable=False)
+    value = Column(JSONB, nullable=True)
+    previous = Column(JSONB, nullable=True)
+    actor = Column(JSONB, nullable=False)
+    captured_at = Column(DateTime(timezone=True), nullable=True)
+    received_at = Column(DateTime(timezone=True), nullable=False)
+    edit_version = Column(BigInteger, nullable=True)
+    outcome = Column(String(24), nullable=False)
+    review_kind = Column(String(24), nullable=True, index=True)
+    decision = Column(String(24), nullable=True)
 
 
 class AuditLog(Base):

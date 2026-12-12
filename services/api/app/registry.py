@@ -143,8 +143,10 @@ async def lookup_code(
     units = unit_result.scalars().all()
 
     # Get service records
-    svc_result = await db.execute(select(ServiceRecord).where(ServiceRecord.structure_id == structure.id))
-    services = svc_result.scalars().all()
+    services = []
+    if account.role in (AccountRole.reviewer, AccountRole.admin):
+        services = (await db.scalars(select(ServiceRecord).where(ServiceRecord.structure_id == structure.id,
+                                                 ServiceRecord.archived_at.is_(None)))).all()
 
     return CodeLookupResponse(
         code=normalized,
@@ -217,8 +219,10 @@ async def get_structure(
     unit_result = await db.execute(select(Unit).where(Unit.structure_id == structure.id))
     units = unit_result.scalars().all()
 
-    svc_result = await db.execute(select(ServiceRecord).where(ServiceRecord.structure_id == structure.id))
-    services = svc_result.scalars().all()
+    services = []
+    if account.role in (AccountRole.reviewer, AccountRole.admin):
+        services = (await db.scalars(select(ServiceRecord).where(ServiceRecord.structure_id == structure.id,
+                                                 ServiceRecord.archived_at.is_(None)))).all()
 
     return StructureLookupResponse(
         id=str(structure.id),

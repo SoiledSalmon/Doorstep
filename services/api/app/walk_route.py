@@ -144,10 +144,10 @@ async def compute_route(request: RequestRoute, intent: Intent, db: AsyncSession 
 
     if request.originAccessPointId is not None:
         gate = await db.get(AccessPoint, request.originAccessPointId)
-        if gate is None or gate.zone_id != structure.zone_id:
+        if gate is None or gate.archived_at or gate.zone_id != structure.zone_id:
             return route_error("ORIGIN_INVALID")
     else:
-        available = (await db.scalars(select(AccessPoint).where(AccessPoint.zone_id == structure.zone_id))).all()
+        available = (await db.scalars(select(AccessPoint).where(AccessPoint.zone_id == structure.zone_id, AccessPoint.archived_at.is_(None)))).all()
         gate = min(available, key=lambda item: (meters(item.location["coordinates"], end["coordinates"]), str(item.id)), default=None)
         warnings.append("ORIGIN_DEFAULTED")
     start = graph.access_point_snaps.get(str(gate.id), {}).get("nodeId") if gate else None

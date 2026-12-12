@@ -1,3 +1,4 @@
+from typing import Annotated
 """Validate legacy operation payloads before writing them to the registry."""
 from datetime import datetime
 from typing import Literal
@@ -155,6 +156,13 @@ def validated_payload(operation: str, payload: dict) -> dict:
     schema = PAYLOADS.get(operation)
     if operation == "structure.create" and "id" not in payload:
         schema = StructureCapture
+    elif operation == "structure.update" and "structureId" in payload:
+        details = payload_model("EditableFields", {}, {
+            "material": Literal["concrete", "brick", "tin_sheet", "wood", "tarpaulin", "mixed", "other", "unknown"],
+            "floors": Annotated[int, Field(ge=0, le=50)], "colour": Annotated[str, Field(max_length=30)],
+            "landmarkName": Annotated[str, Field(max_length=80)],
+        })
+        schema = payload_model("StructureEdit", {"structureId": UUID, "baseVersion": int, "fields": details}, {"footprint": Polygon})
     elif operation == "candidate.confirm":
         schema = CandidateConfirm
     elif operation == "candidate.reject":
@@ -174,6 +182,16 @@ def validated_payload(operation: str, payload: dict) -> dict:
     elif operation == "grievance.create" and "input" in payload:
         from app.grievances import Report
         schema = payload_model("GrievanceCapture", {"grievanceId": UUID, "input": Report})
+    elif operation == "service_record.upsert":
+        schema = payload_model("ServiceRecordUpsert", {"serviceRecordId": UUID,
+            "type": Literal["water", "electricity", "sanitation", "drainage", "waste", "other"],
+            "source": Annotated[str, Field(min_length=1, max_length=40)]}, {
+                "structureId": UUID, "unitId": UUID, "supplyHours": Annotated[float, Field(ge=0, le=24)],
+                "quality": Literal["good", "fair", "poor", "none"],
+                "sharedWithCount": Annotated[int, Field(ge=0)],
+            })
+    elif operation == "service_record.verify":
+        schema = payload_model("ServiceRecordVerify", {"serviceRecordId": UUID, "stillTrue": bool})
     if schema is None:
         raise ValueError("Unsupported sync operation")
     return schema.model_validate(payload).model_dump(mode="json", by_alias=True, exclude_unset=True)

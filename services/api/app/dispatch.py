@@ -426,6 +426,9 @@ async def valid_link(db, secret, *, mutate=False):
         return None, None, problem("LINK_REVOKED", 410)
     if token.expires_at <= utc_now():
         return None, None, problem("LINK_EXPIRED", 410)
+    structure = await db.get(Structure, UUID(token.assignment["structureId"]))
+    if not structure or structure.status.value == "retired":
+        return None, None, problem("LINK_REVOKED", 410)
     return token, incident, None
 
 

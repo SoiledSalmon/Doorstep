@@ -6,14 +6,18 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from app.sync import mapper_sync_device
 from app.zone_scope import assigned_zones
-from app.registry_data import structure_detail
+from app.registry_data import service_data, structure_detail
 from pydantic import BaseModel, Field
 from typing import Optional, List
 import uuid
+from shapely.geometry import shape
+from app.registry_admin import AccessInput, valid_boundary
+from app.registry_edits import lock_cursor, log_entities
+from app.errors import error_response
 
 from app.database import get_registry_db
 from app.security import get_current_account, require_admin, require_staff
-from app.models import Zone, AccessPoint, Structure, StructureStatus, Account, ChangeLog, Device, RetiredCode, Task
+from app.models import Zone, AccessPoint, Structure, StructureStatus, Account, ChangeLog, Device, RetiredCode, ServiceRecord, Task
 from app.errors import ErrorCode
 
 router = APIRouter(prefix="/zones", tags=["zones"])
@@ -43,6 +47,7 @@ class ZonePackageResponse(BaseModel):
     structures: List[dict]
     tasks: List[dict]
     retiredCodes: List[dict]
+    serviceRecords: List[dict]
     generatedAt: datetime
     cursor: str
 
@@ -66,7 +71,7 @@ async def list_zones(
             name=z.name,
             codePrefix=z.code_prefix,
             boundary=z.boundary,
-            createdAt=z.created_at, updatedAt=z.created_at,
+            createdAt=z.created_at, updatedAt=z.updated_at or z.created_at,
         )
         for z in zones
     ]
@@ -87,7 +92,7 @@ async def get_zone_package(
         raise HTTPException(status_code=404, detail="Zone not found")
 
     access_points = (await db.scalars(
-        select(AccessPoint).where(AccessPoint.zone_id == zone_id).order_by(AccessPoint.id)
+        select(AccessPoint).where(AccessPoint.zone_id == zone_id, AccessPoint.archived_at.is_(None)).order_by(AccessPoint.id)
     )).all()
     structures = (await db.scalars(
         select(Structure).where(Structure.zone_id == zone_id, Structure.status != StructureStatus.retired)
@@ -104,10 +109,12 @@ async def get_zone_package(
     )).all()
 
     structures_by_id = {item.id: item for item in structures}
+    services = (await db.scalars(select(ServiceRecord).where(ServiceRecord.structure_id.in_(structures_by_id),
+                                ServiceRecord.archived_at.is_(None)).order_by(ServiceRecord.id))).all()
     return ZonePackageResponse(
         zone=ZoneResponse(
             id=str(zone.id), name=zone.name, codePrefix=zone.code_prefix, boundary=zone.boundary,
-            createdAt=zone.created_at, updatedAt=zone.created_at,
+            createdAt=zone.created_at, updatedAt=zone.updated_at or zone.created_at,
         ),
         accessPoints=[
             AccessPointResponse(id=str(p.id), zoneId=str(p.zone_id), label=p.label, kind=p.kind, location=p.location)
@@ -118,6 +125,7 @@ async def get_zone_package(
             {"code": r.code, "reason": r.reason, "replacementCode": r.replacement_code, "retiredAt": r.retired_at}
             for r in retired
         ],
+        serviceRecords=[service_data(record) for record in services],
         tasks=[package_task(t, zone_id, structures_by_id.get(t.structure_id)) for t in tasks],
         cursor=cursor, generatedAt=datetime.now(timezone.utc),
     )
@@ -131,7 +139,7 @@ async def list_access_points(
 ):
     """List access points for a zone."""
     zone_uuid = uuid.UUID(zone_id)
-    result = await db.execute(select(AccessPoint).where(AccessPoint.zone_id == zone_uuid))
+    result = await db.execute(select(AccessPoint).where(AccessPoint.zone_id == zone_uuid, AccessPoint.archived_at.is_(None)))
     access_points = result.scalars().all()
 
     return [
@@ -153,10 +161,6 @@ class ZoneCreateRequest(BaseModel):
     boundary: dict
 
 
-class AccessPointCreateRequest(BaseModel):
-    label: str
-    kind: str
-    location: dict
 
 
 @router.post("", response_model=ZoneResponse, status_code=201)
@@ -166,6 +170,8 @@ async def create_zone(
     account: Account = Depends(require_admin),
 ):
     """Create a new zone (admin only)."""
+    if not request.name.strip() or not valid_boundary(request.boundary):
+        return error_response("VALIDATION_ERROR", status_code=422)
     zone = Zone(
         name=request.name,
         code_prefix=request.codePrefix.upper(),
@@ -180,36 +186,40 @@ async def create_zone(
         name=zone.name,
         codePrefix=zone.code_prefix,
         boundary=zone.boundary,
-        createdAt=zone.created_at, updatedAt=zone.created_at,
+        createdAt=zone.created_at, updatedAt=zone.updated_at or zone.created_at,
     )
 
 
 @router.post("/{zone_id}/access-points", response_model=AccessPointResponse, status_code=201)
 async def create_access_point(
     zone_id: str,
-    request: AccessPointCreateRequest,
+    request: AccessInput,
     db: AsyncSession = Depends(get_registry_db),
     account: Account = Depends(require_admin),
 ):
     """Create an access point (admin only)."""
     zone_uuid = uuid.UUID(zone_id)
 
+    await lock_cursor(db)
     # Verify zone exists
     result = await db.execute(select(Zone).where(Zone.id == zone_uuid))
     zone = result.scalar_one_or_none()
     if not zone:
         raise HTTPException(status_code=404, detail="Zone not found")
 
-    # Validate location is inside zone boundary (simplified)
-    # In production, use PostGIS ST_Contains
+    point = request.location.model_dump(mode="json")
+    if not shape(zone.boundary).covers(shape(point)):
+        return error_response("OUTSIDE_ZONE", status_code=422)
 
     ap = AccessPoint(
         zone_id=zone_uuid,
         label=request.label,
         kind=request.kind,
-        location=request.location,
+        location=point,
     )
     db.add(ap)
+    await db.flush()
+    await log_entities(db, zone.id, account.id, [("access_points", ap.id, "INSERT")])
     await db.commit()
     await db.refresh(ap)
 

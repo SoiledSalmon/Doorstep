@@ -2,7 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
+from pathlib import Path
+from uuid import uuid5
 import uuid
 import hashlib
 import os
@@ -13,9 +15,11 @@ from app.errors import error_response
 from datetime import datetime, timezone
 
 from app.database import get_registry_db
-from app.security import get_current_account, require_staff
+from app.security import get_current_account, require_reviewer, require_staff
+from app.registry_edits import lock_cursor, log_entities
+from app.registry_query import can_view
 from app.devices import verify_device_not_revoked
-from app.models import Grievance, Photo, ResidentBinding, Structure, Device, Account
+from app.models import AuditLog, Grievance, Photo, ResidentBinding, Structure, Device, Account
 from app.residents import authenticated_reporter
 
 router = APIRouter(prefix="/photos", tags=["photos"])
@@ -236,8 +240,13 @@ async def get_photo(
     result = await db.execute(select(Photo).where(Photo.id == photo_uuid))
     photo = result.scalar_one_or_none()
 
-    if not photo or photo.deleted_at:
+    if not photo:
         raise HTTPException(status_code=404, detail="Photo not found")
+    structure = await db.get(Structure, photo.structure_id)
+    if not structure or not await can_view(db, account, structure.zone_id):
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if photo.deleted_at:
+        return error_response("PHOTO_REMOVED", status_code=410)
 
     use_thumbnail = thumbnail if thumbnail is not None else variant == "thumbnail"
     path = photo.thumbnail_path if use_thumbnail else photo.original_path
@@ -247,26 +256,48 @@ async def get_photo(
     return FileResponse(path, media_type=photo.content_type)
 
 
-@router.delete("/{photo_id}", response_model=PhotoDeleteResponse)
-async def delete_photo(
-    photo_id: str,
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_staff),
-):
-    """Delete photo (GP-07: reviewers can flag for removal)."""
-    photo_uuid = uuid.UUID(photo_id)
-    result = await db.execute(select(Photo).where(Photo.id == photo_uuid))
-    photo = result.scalar_one_or_none()
+PhotoReason = Literal["face", "person", "private_interior", "other"]
 
-    if not photo:
-        raise HTTPException(status_code=404, detail="Photo not found")
 
-    # Soft delete
-    photo.deleted_at = func.now()
+class FlagRequest(BaseModel):
+    reason: PhotoReason
+
+
+@router.post("/{photo_id}/flags", status_code=201)
+async def flag_photo(photo_id: uuid.UUID, body: FlagRequest, intent: uuid.UUID = Header(alias="Idempotency-Key"),
+                     db: AsyncSession = Depends(get_registry_db), account: Account = Depends(require_staff)):
+    photo = await db.get(Photo, photo_id, with_for_update=True)
+    if not photo or photo.deleted_at:
+        raise HTTPException(404)
+    structure = await db.get(Structure, photo.structure_id)
+    if not structure or not await can_view(db, account, structure.zone_id):
+        raise HTTPException(404)
+    key = uuid5(account.id, f"flag-photo:{photo_id}:{intent}")
+    existing = await db.get(AuditLog, key)
+    if existing and existing.details["reason"] != body.reason:
+        return error_response("IDEMPOTENCY_KEY_REUSED", status_code=422)
+    if not existing:
+        db.add(AuditLog(id=key, account_id=account.id, action="photo.flagged", target_type="photo",
+                        target_id=photo.id, details={"reason": body.reason}))
     await db.commit()
+    return {"status": "flagged"}
 
-    return PhotoDeleteResponse(id=str(photo.id), status="deleted")
 
-
-# Import Account for the delete endpoint
-from app.models import Account
+@router.delete("/{photo_id}", status_code=204)
+async def delete_photo(photo_id: uuid.UUID, reason: PhotoReason, db: AsyncSession = Depends(get_registry_db),
+                       account: Account = Depends(require_reviewer)):
+    await lock_cursor(db)
+    photo = await db.get(Photo, photo_id, with_for_update=True)
+    if not photo:
+        raise HTTPException(404)
+    if not photo.deleted_at:
+        photo.deleted_at = datetime.now(timezone.utc)
+        structure = await db.get(Structure, photo.structure_id)
+        await log_entities(db, structure.zone_id, account.id, [("photos", photo.id, "DELETE")])
+        db.add(AuditLog(account_id=account.id, action="photo.removed", target_type="photo",
+                        target_id=photo.id, details={"reason": reason}))
+    await db.commit()
+    # Keep the tombstone if a disk error interrupts cleanup, so a retry can finish safely.
+    for folder in ("originals", "thumbnails"):
+        (Path(PHOTO_DIR) / folder / (str(photo_id) + ".jpg")).unlink(missing_ok=True)
+    return Response(status_code=204)

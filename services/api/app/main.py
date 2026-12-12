@@ -283,6 +283,10 @@ from app.tasks import router as tasks_router
 from app.grievances import router as grievances_router
 from app.dispatch import router as dispatch_router
 from app.location_share import router as location_share_router
+from app.service_records import router as service_records_router
+from app.registry_admin import router as registry_admin_router
+from app.registry_lifecycle import router as registry_lifecycle_router
+from app.registry_edits import router as registry_edits_router
 from app.registry_query import router as registry_query_router
 from app.incidents import LOCK_TTL_SECONDS, SOS_ESCALATION_SECONDS, router as incidents_router
 from app.residents import router as residents_router
@@ -299,6 +303,10 @@ api_router.include_router(sync_router)
 api_router.include_router(photos_router)
 api_router.include_router(registry_router)
 api_router.include_router(registry_query_router)
+api_router.include_router(registry_edits_router)
+api_router.include_router(registry_lifecycle_router)
+api_router.include_router(registry_admin_router)
+api_router.include_router(service_records_router)
 api_router.include_router(review_router)
 api_router.include_router(graph_router)
 api_router.include_router(traces_router)

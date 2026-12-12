@@ -76,7 +76,7 @@ def routable_entrances(graph):
 async def recompute_snaps(db, graph):
     network = network_for(graph.edges)
     entrances = (await db.scalars(select(Entrance).join(Structure).where(Structure.zone_id == graph.zone_id))).all()
-    gates = (await db.scalars(select(AccessPoint).where(AccessPoint.zone_id == graph.zone_id))).all()
+    gates = (await db.scalars(select(AccessPoint).where(AccessPoint.zone_id == graph.zone_id, AccessPoint.archived_at.is_(None)))).all()
     connected = {node: coordinates for node, coordinates in graph.nodes.items() if node in network}
     graph.entrance_snaps = {str(value.id): snap(connected, value.location) for value in entrances}
     graph.access_point_snaps = {str(value.id): snap(connected, value.location) for value in gates}
