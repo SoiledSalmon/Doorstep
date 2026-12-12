@@ -264,6 +264,7 @@ from app.accounts import router as accounts_router
 from app.zone_scope import assigned_zones
 from app.devices import router as devices_router
 from app.zones import router as zones_router
+from app.bootstrap import router as bootstrap_router
 from app.sync import router as sync_router
 from app.photos import router as photos_router
 from app.registry import router as registry_router
@@ -283,6 +284,7 @@ api_router.include_router(admin_router)
 api_router.include_router(accounts_router)
 api_router.include_router(devices_router)
 api_router.include_router(zones_router)
+api_router.include_router(bootstrap_router)
 api_router.include_router(sync_router)
 api_router.include_router(photos_router)
 api_router.include_router(registry_router)

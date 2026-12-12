@@ -28,6 +28,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         # Skip paths that handle their own idempotency.
         if request.method == "PUT" and path.startswith("/photos/") and path.count("/") == 2:
             return await call_next(request)
+        if path.startswith("/zones/") and path.endswith("/bootstrap-imports"):
+            return await call_next(request)
         if path.startswith("/accounts/") and request.method in {"PATCH", "PUT"}:
             return await call_next(request)
         if path.startswith("/units/") and path.endswith("/consents/withdrawals"):
