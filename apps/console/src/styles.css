@@ -37,3 +37,11 @@ button {
   background: #234f3f;
   border-color: #234f3f;
 }
+
+.workspace { width: min(56rem, calc(100vw - 2rem)); }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
+.actions button[aria-pressed="false"] { background: #fff; color: #234f3f; }
+.review-items { list-style: none; padding: 0; }
+.review-items li { padding: .8rem 0; border-bottom: 1px solid #c5d8cc; }
+.review-items label { display: flex; align-items: center; }
+button:disabled { opacity: .55; }

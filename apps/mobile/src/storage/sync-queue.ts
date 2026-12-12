@@ -6,7 +6,10 @@ type OperationResult = components['schemas']['SyncOpResult'];
 type QueuedOperation = Omit<Operation, 'seq'>;
 
 export async function enqueueOperation(db: SQLiteDatabase, deviceId: string, op: QueuedOperation): Promise<void> {
-  await db.withExclusiveTransactionAsync(async txn => {
+  await db.withExclusiveTransactionAsync(txn => enqueueInTransaction(txn, deviceId, op));
+}
+
+export async function enqueueInTransaction(txn: SQLiteDatabase, deviceId: string, op: QueuedOperation): Promise<void> {
     const queued = await txn.getFirstAsync(
       'SELECT seq FROM sync_queue WHERE device_id = ? AND client_op_id = ?', deviceId, op.clientOpId,
     );
@@ -21,7 +24,6 @@ export async function enqueueOperation(db: SQLiteDatabase, deviceId: string, op:
       'INSERT INTO sync_queue (device_id, seq, client_op_id, body) VALUES (?, ?, ?, ?)',
       deviceId, counter.last_seq, op.clientOpId, JSON.stringify(op),
     );
-  });
 }
 
 export async function readPendingOperations(db: SQLiteDatabase, deviceId: string): Promise<Operation[]> {

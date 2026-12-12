@@ -2466,7 +2466,8 @@ export interface components {
             /** Format: uuid */
             targetId: string;
             routable: boolean;
-            distanceM: number;
+            /** @description Null when this version has no nodes to measure from */
+            distanceM: number | null;
             nodeId?: string | null;
             wasRoutableInPublished?: boolean;
         };
