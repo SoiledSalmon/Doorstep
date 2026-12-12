@@ -183,22 +183,22 @@ async def login(request: LoginRequest, db: AsyncSession = Depends(get_registry_d
     if account.disabled:
         raise HTTPException(status_code=401, detail="ACCOUNT_DISABLED")
 
-    return issue_session(account)
+    return issue_session(account, await assigned_zones(db, account.id))
 
 
-def account_payload(account: Account):
+def account_payload(account: Account, zone_ids=()):
     return {
         "id": str(account.id),
         "username": account.username,
         "role": account.role.value,
         "status": "disabled" if account.disabled else "active",
-        "zoneIds": [],
+        "zoneIds": [str(zone_id) for zone_id in zone_ids],
         "createdAt": account.created_at,
         "updatedAt": account.updated_at,
     }
 
 
-def issue_session(account: Account) -> SessionResponse:
+def issue_session(account: Account, zone_ids=()) -> SessionResponse:
     claims = {"sub": str(account.id)}
     access = create_access_token({**claims, "role": account.role.value})
     refresh = create_refresh_token(claims)
@@ -209,7 +209,7 @@ def issue_session(account: Account) -> SessionResponse:
         refreshExpiresAt=datetime.fromtimestamp(
             decode_token(refresh, settings.refresh_token_secret)["exp"], timezone.utc
         ),
-        account=account_payload(account),
+        account=account_payload(account, zone_ids),
     )
 
 
@@ -233,7 +233,7 @@ async def refresh_session(request: RefreshRequest, db: AsyncSession = Depends(ge
     if account.disabled:
         raise HTTPException(status_code=401, detail="ACCOUNT_DISABLED")
 
-    return issue_session(account)
+    return issue_session(account, await assigned_zones(db, account.id))
 
 
 @api_router.post("/auth/logout", status_code=204, tags=["auth"])
@@ -244,9 +244,12 @@ async def logout(account: Account = Depends(get_current_account)):
 
 
 @api_router.get("/me", tags=["auth"])
-async def get_me(account: Account = Depends(get_current_account)):
+async def get_me(
+    account: Account = Depends(get_current_account),
+    db: AsyncSession = Depends(get_registry_db),
+):
     """Current account (role is read fresh on every request - AC-04)."""
-    return account_payload(account)
+    return account_payload(account, await assigned_zones(db, account.id))
 
 
 # Import at the end to avoid circular imports
@@ -257,6 +260,8 @@ from fastapi.responses import JSONResponse
 
 # Mount routers
 from app.admin import router as admin_router
+from app.accounts import router as accounts_router
+from app.zone_scope import assigned_zones
 from app.devices import router as devices_router
 from app.zones import router as zones_router
 from app.sync import router as sync_router
@@ -265,6 +270,7 @@ from app.registry import router as registry_router
 from app.review import router as review_router
 from app.graph import router as graph_router
 from app.routing import router as routing_router
+from app.walk_route import router as walk_route_router
 from app.tasks import router as tasks_router
 from app.grievances import router as grievances_router
 from app.incidents import router as incidents_router
@@ -274,6 +280,7 @@ from app.live import router as live_router
 from app.imagery import router as imagery_router
 
 api_router.include_router(admin_router)
+api_router.include_router(accounts_router)
 api_router.include_router(devices_router)
 api_router.include_router(zones_router)
 api_router.include_router(sync_router)
@@ -282,6 +289,7 @@ api_router.include_router(registry_router)
 api_router.include_router(review_router)
 api_router.include_router(graph_router)
 api_router.include_router(routing_router)
+api_router.include_router(walk_route_router)
 api_router.include_router(tasks_router)
 api_router.include_router(grievances_router)
 api_router.include_router(incidents_router)

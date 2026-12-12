@@ -77,6 +77,19 @@ PAYLOADS = {
 }
 
 
+class WalkCapture(StrictPayload):
+    traceId: UUID
+    zoneId: UUID
+    purpose: Literal["walk", "evidence"]
+    startedAt: datetime
+    endedAt: datetime | None = None
+    complete: bool
+    startAccessPointId: UUID | None = None
+    endEntranceId: UUID | None = None
+    fixes: list[Fix] = Field(max_length=20_000)
+    gaps: list[Gap] = Field(default_factory=list)
+
+
 class StructureCapture(StrictPayload):
     structureId: UUID
     zoneId: UUID
@@ -89,6 +102,22 @@ class StructureCapture(StrictPayload):
     photoMissing: bool = False
 
 
+class CandidateConfirm(StrictPayload):
+    structureId: UUID
+    adjustedFootprint: Polygon | None = None
+    material: Literal["concrete", "brick", "tin_sheet", "wood", "tarpaulin", "mixed", "other", "unknown"] | None = None
+    floors: int | None = Field(None, ge=0, le=50)
+    colour: str | None = Field(None, max_length=30)
+    landmarkName: str | None = Field(None, max_length=80)
+    photoMissing: bool = False
+
+
+class CandidateReject(StrictPayload):
+    structureId: UUID
+    reason: Literal["no_building", "wrong_shape", "duplicate_of_other", "other"]
+    note: str | None = Field(None, max_length=300)
+
+
 class EntranceCapture(StrictPayload):
     entranceId: UUID
     structureId: UUID
@@ -97,6 +126,15 @@ class EntranceCapture(StrictPayload):
     location: Fix
     baseVersion: int | None = None
     photoMissing: bool = False
+
+
+class UnitCapture(StrictPayload):
+    unitId: UUID
+    structureId: UUID
+    number: int = Field(ge=1, le=999)
+    label: str | None = Field(None, max_length=60)
+    entranceId: UUID | None = None
+    baseVersion: int | None = None
 
 
 class PhotoDeclaration(StrictPayload):
@@ -117,8 +155,16 @@ def validated_payload(operation: str, payload: dict) -> dict:
     schema = PAYLOADS.get(operation)
     if operation == "structure.create" and "id" not in payload:
         schema = StructureCapture
+    elif operation == "candidate.confirm":
+        schema = CandidateConfirm
+    elif operation == "candidate.reject":
+        schema = CandidateReject
     elif operation == "entrance.upsert":
         schema = EntranceCapture
+    elif operation == "unit.upsert":
+        schema = UnitCapture
+    elif operation == "trace.submit" and "id" not in payload:
+        schema = WalkCapture
     elif operation == "photo.attach" and "id" not in payload:
         schema = PhotoCapture
     if schema is None:

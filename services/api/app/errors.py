@@ -58,6 +58,7 @@ class ErrorCode:
 
 
 ERROR_MESSAGES = {
+    "ZONE_NOT_ASSIGNED": "This mapper is not assigned to this zone.",
     "UNAUTHENTICATED": "Please sign in to continue.",
     "FORBIDDEN_ROLE": "Your role does not allow this action.",
     "INVALID_CREDENTIALS": "Check your username and password.",

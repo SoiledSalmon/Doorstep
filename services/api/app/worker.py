@@ -2,6 +2,7 @@
 import asyncio
 import structlog
 from app.database import RegistrySessionLocal
+from app.graph import process_pending_graph
 from app.imagery import process_imagery_run
 from app.tasks import generate_stale_record_tasks, generate_photo_missing_tasks
 from sqlalchemy import select
@@ -36,15 +37,19 @@ async def main():
     """Main worker loop."""
     logger.info("worker_starting")
 
+    clock = asyncio.get_running_loop()
+    maintenance_due = 0
     while True:
         try:
-            await process_pending_imagery_runs()
-            await periodic_tasks()
-        except Exception as e:
-            logger.error("worker_error", error=str(e))
+            await process_pending_graph()
+            if clock.time() >= maintenance_due:
+                maintenance_due = clock.time() + 300
+                await process_pending_imagery_runs()
+                await periodic_tasks()
+        except Exception as error:
+            logger.error("worker_error", exception_type=type(error).__name__)
 
-        # Sleep for 5 minutes
-        await asyncio.sleep(300)
+        await asyncio.sleep(2)
 
 
 if __name__ == "__main__":

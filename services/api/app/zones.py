@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from app.sync import mapper_sync_device
-from app.registry_data import entrance_data, structure_data, unit_data
+from app.zone_scope import assigned_zones
+from app.registry_data import structure_detail
 from pydantic import BaseModel, Field
 from typing import Optional, List
 import uuid
@@ -52,7 +53,10 @@ async def list_zones(
 ):
     """List all zones."""
     from app.models import Account
-    result = await db.execute(select(Zone).order_by(Zone.created_at.desc()))
+    query = select(Zone).order_by(Zone.created_at.desc())
+    if account.role.value == "mapper":
+        query = query.where(Zone.id.in_(await assigned_zones(db, account.id)))
+    result = await db.execute(query)
     zones = result.scalars().all()
 
     return [
@@ -74,6 +78,8 @@ async def get_zone_package(
     device: Device = Depends(mapper_sync_device),
 ):
     """Snapshot the zone after taking a cursor from the same change stream."""
+    if zone_id not in await assigned_zones(db, device.account_id):
+        raise HTTPException(status_code=403, detail="ZONE_NOT_ASSIGNED")
     cursor = str(await db.scalar(select(func.max(ChangeLog.cursor))) or 0)
     zone = await db.get(Zone, zone_id)
     if zone is None:
@@ -105,11 +111,7 @@ async def get_zone_package(
             AccessPointResponse(id=str(p.id), zoneId=str(p.zone_id), label=p.label, kind=p.kind, location=p.location)
             for p in access_points
         ],
-        structures=[
-            {**structure_data(s), "entrances": [entrance_data(e) for e in s.entrances],
-             "units": [unit_data(u) for u in s.units], "photoIds": [p.id for p in s.photos if not p.deleted_at]}
-            for s in structures
-        ],
+        structures=[structure_detail(structure) for structure in structures],
         retiredCodes=[
             {"code": r.code, "reason": r.reason, "replacementCode": r.replacement_code, "retiredAt": r.retired_at}
             for r in retired
@@ -126,6 +128,8 @@ def package_task(task, zone_id):
     }[task.priority.value]
     if task.title.startswith("Capture missing photo"):
         reason = "photo_missing"
+    elif task.title.startswith("Check unroutable entrance"):
+        reason = "unroutable_entrance"
     elif "grievance" in task.title.lower():
         reason = "grievance"
     status = {"in_progress": "assigned", "completed": "done", "cancelled": "dismissed"}.get(
@@ -133,7 +137,7 @@ def package_task(task, zone_id):
     )
     return {
         "id": task.id, "zoneId": zone_id, "target": {"type": "structure", "id": task.structure_id},
-        "priority": task.priority.value, "reason": reason, "status": status, "assigneeId": task.assigned_to,
+        "priority": int(task.priority.value[1:]), "reason": reason, "status": status, "assigneeId": task.assigned_to,
         "evidence": [], "createdAt": task.created_at, "updatedAt": task.updated_at,
     }
 

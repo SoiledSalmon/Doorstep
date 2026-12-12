@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import RegistrySessionLocal
 from app.models import (
-    Account, AccountRole, Device, DeviceKind, Zone, AccessPoint,
+    Account, AccountRole, AccountZone, Device, DeviceKind, Zone, AccessPoint,
     Structure, StructureStatus, Entrance, Unit, ServiceRecord,
     Trace, Photo, DuplicateCandidate, DuplicateDecision, RetiredCode,
     SyncOperation, ChangeLog, AuditLog, GraphVersion,
@@ -141,6 +141,13 @@ async def load_seed(include_field_capture: bool = False):
             db.add(unit)
 
         await db.flush()
+
+        db.add_all([
+            AccountZone(account_id=uuid.UUID(account["id"]), zone_id=uuid.UUID(zone["id"]))
+            for account in registry_data.get("accounts", [])
+            if account["role"] == "mapper"
+            for zone in registry_data.get("zones", [])
+        ])
 
         print("Loading service records...")
         for svc_data in registry_data.get("serviceRecords", []):

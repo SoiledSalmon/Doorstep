@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, text
+from sqlalchemy import select, func, and_, or_, text
 from sqlalchemy.exc import IntegrityError
 from shapely.geometry import shape
 from pydantic import AliasChoices, BaseModel, Field, ValidationError
@@ -17,11 +17,14 @@ from app.models import (
     Device, SyncOperation, SyncOpType, SyncOpStatus, Structure, StructureStatus,
     Entrance, Unit, ServiceRecord, Trace, Photo, DuplicateCandidate, DuplicateDecision,
     ChangeLog, AuditLog, RetiredCode, ResidentBinding, ClaimCode, Task, TaskStatus, Grievance,
-    Account, AccountRole, Zone,
+    Account, AccountRole, Zone, AccessPoint,
 )
 from app.errors import ErrorCode, error_response
 from app.sync_payloads import validated_payload
-from app.registry_data import entrance_data, photo_data, structure_data, version
+from app.code_module import detect_duplicates, create_duplicate_candidate
+from app.live import append_event
+from app.zone_scope import assigned_zones
+from app.registry_data import entrance_data, photo_data, structure_data, unit_data, version
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -102,11 +105,66 @@ async def handle_structure_create(db: AsyncSession, device: Device, payload: dic
         colour=payload["colour"],
         landmark_name=payload.get("landmarkName"),
         source="mapper",
+        photo_missing=payload.get("photoMissing", False),
         created_by=device.account_id,
     )
     db.add(structure)
     await db.flush()
+    await flag_duplicate_signals(db, structure)
+    await append_event(db, "review.item_added", {"structureId": str(structure.id)})
     return {"id": str(structure.id), "status": structure.status.value}
+
+
+async def flag_duplicate_signals(db, structure):
+    by_structure = {}
+    for signal in await detect_duplicates(db, structure):
+        other_id = uuid.UUID(signal.pop("structureId"))
+        by_structure.setdefault(other_id, []).append(signal)
+    for other_id, signals in by_structure.items():
+        await create_duplicate_candidate(db, structure.id, other_id, signals)
+
+
+async def handle_candidate_confirm(db, device, payload, client_op_id):
+    candidate = await db.get(Structure, uuid.UUID(payload["structureId"]), with_for_update=True)
+    if candidate is None:
+        return {"error": "NOT_FOUND"}
+    if candidate.source != "bootstrap" or candidate.status != StructureStatus.candidate:
+        return {"error": "VERSION_CONFLICT"}
+    footprint = payload.get("adjustedFootprint")
+    if footprint:
+        geometry = shape(footprint)
+        zone = await db.get(Zone, candidate.zone_id)
+        if not geometry.is_valid or geometry.is_empty or not shape(zone.boundary).covers(geometry):
+            return {"error": "OUTSIDE_ZONE"}
+        candidate.footprint = footprint
+        candidate.centroid = {"type": "Point", "coordinates": [geometry.centroid.x, geometry.centroid.y]}
+    for field in ("material", "floors", "colour"):
+        if payload.get(field) is not None:
+            setattr(candidate, field, payload[field])
+    if "landmarkName" in payload:
+        candidate.landmark_name = payload["landmarkName"]
+    candidate.photo_missing = payload.get("photoMissing", False)
+    candidate.bootstrap_outcome = "adjusted" if footprint else "confirmed"
+    candidate.status = StructureStatus.pending_review
+    candidate.created_by = device.account_id
+    await db.flush()
+    await flag_duplicate_signals(db, candidate)
+    await append_event(db, "review.item_added", {"structureId": str(candidate.id)})
+    return {"id": str(candidate.id)}
+
+
+async def handle_candidate_reject(db, device, payload, client_op_id):
+    candidate = await db.get(Structure, uuid.UUID(payload["structureId"]), with_for_update=True)
+    if candidate is None:
+        return {"error": "NOT_FOUND"}
+    if candidate.source != "bootstrap" or candidate.status != StructureStatus.candidate:
+        return {"error": "VERSION_CONFLICT"}
+    candidate.status = StructureStatus.retired
+    candidate.bootstrap_outcome = "rejected"
+    db.add(AuditLog(account_id=device.account_id, action="candidate.reject", target_type="structure",
+                    target_id=candidate.id, details={"reason": payload["reason"]}))
+    await db.flush()
+    return {"id": str(candidate.id)}
 
 
 async def handle_structure_update(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
@@ -172,6 +230,7 @@ async def handle_entrance_upsert(db: AsyncSession, device: Device, payload: dict
     entry.label = payload["label"]
     entry.is_primary = payload["isPrimary"]
     entry.location = location
+    entry.photo_missing = payload.get("photoMissing", False)
     await db.flush()
     return {"id": str(entry.id)}
 
@@ -184,6 +243,7 @@ async def handle_entrance_create(db: AsyncSession, device: Device, payload: dict
         label=payload["label"],
         is_primary=payload.get("isPrimary", False),
         location=payload["location"],
+        photo_missing=payload.get("photoMissing", False),
     )
     db.add(entrance)
     await db.flush()
@@ -221,6 +281,34 @@ async def handle_entrance_delete(db: AsyncSession, device: Device, payload: dict
     await db.delete(entrance)
     await db.flush()
     return {"id": str(entrance_id), "status": "deleted"}
+
+
+async def handle_unit_upsert(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
+    structure_id = uuid.UUID(payload["structureId"])
+    structure = await db.get(Structure, structure_id)
+    if not structure or structure.status == StructureStatus.retired:
+        return {"error": "NOT_FOUND"}
+    entrance_id = uuid.UUID(payload["entranceId"]) if payload.get("entranceId") else None
+    if entrance_id is not None:
+        entrance = await db.get(Entrance, entrance_id)
+        if not entrance or entrance.structure_id != structure_id:
+            return {"error": "VALIDATION_ERROR"}
+    unit_id = uuid.UUID(payload["unitId"])
+    unit = await db.get(Unit, unit_id, with_for_update=True)
+    if unit is not None and (
+        unit.structure_id != structure_id or unit.status != "active" or payload.get("baseVersion") != version(unit)
+    ):
+        return {"error": "VERSION_CONFLICT"}
+    if unit is None:
+        if payload.get("baseVersion") is not None:
+            return {"error": "NOT_FOUND"}
+        unit = Unit(id=unit_id, structure_id=structure_id)
+        db.add(unit)
+    unit.number = payload["number"]
+    unit.label = payload.get("label") or ""
+    unit.entrance_id = entrance_id
+    await db.flush()
+    return {"id": str(unit.id)}
 
 
 async def handle_unit_create(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
@@ -322,16 +410,33 @@ async def handle_service_delete(db: AsyncSession, device: Device, payload: dict,
 
 
 async def handle_trace_submit(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
-    """Handle trace.submit operation."""
+    structure_id = uuid.UUID(payload["structureId"]) if payload.get("structureId") else None
+    structure = await db.get(Structure, structure_id) if structure_id else None
+    zone_id = uuid.UUID(payload["zoneId"]) if "zoneId" in payload else structure.zone_id if structure else None
+    if zone_id is None or not await db.get(Zone, zone_id):
+        return {"error": "NOT_FOUND"}
+    start_access_id = uuid.UUID(payload["startAccessPointId"]) if payload.get("startAccessPointId") else None
+    entrance_id = uuid.UUID(payload["endEntranceId"]) if payload.get("endEntranceId") else None
+    if start_access_id:
+        gate = await db.get(AccessPoint, start_access_id)
+        if gate is None or gate.zone_id != zone_id:
+            return {"error": "VALIDATION_ERROR"}
+    if entrance_id:
+        entrance = await db.get(Entrance, entrance_id)
+        building = await db.get(Structure, entrance.structure_id) if entrance else None
+        if building is None or building.zone_id != zone_id:
+            return {"error": "VALIDATION_ERROR"}
+    fixes = payload["fixes"]
+    start = datetime.fromisoformat(payload["startedAt"]) if payload.get("startedAt") else None
+    end = datetime.fromisoformat(payload["endedAt"]) if payload.get("endedAt") else None
+    if any(time and time.tzinfo is None for time in (start, end)) or (start and end and end < start):
+        return {"error": "VALIDATION_ERROR"}
     trace = Trace(
-        id=uuid.UUID(payload["id"]),
-        structure_id=uuid.UUID(payload["structureId"]),
-        device_id=device.id,
-        start_access_point_id=uuid.UUID(payload["startAccessPointId"]) if payload.get("startAccessPointId") else None,
-        end_entrance_id=uuid.UUID(payload["endEntranceId"]) if payload.get("endEntranceId") else None,
-        geometry=payload["geometry"],
-        fixes=payload["fixes"],
-        gaps=payload.get("gaps", []),
+        id=uuid.UUID(payload.get("traceId") or payload["id"]), zone_id=zone_id, structure_id=structure_id,
+        device_id=device.id, start_access_point_id=start_access_id, end_entrance_id=entrance_id,
+        purpose=payload.get("purpose", "walk"), started_at=start, ended_at=end, complete=payload.get("complete", True),
+        geometry=payload.get("geometry") or {"type": "LineString", "coordinates": [[fix["lon"], fix["lat"]] for fix in fixes]},
+        fixes=fixes, gaps=payload.get("gaps", []),
     )
     db.add(trace)
     await db.flush()
@@ -372,6 +477,11 @@ async def handle_photo_attach(db: AsyncSession, device: Device, payload: dict, c
     await db.flush()
     if entrance is not None:
         entrance.photo_id = photo.id
+        entrance.photo_missing = False
+    else:
+        structure = await db.get(Structure, photo.structure_id)
+        if structure:
+            structure.photo_missing = False
     return {"id": str(photo.id), "uploadUrl": f"/photos/{photo.id}/upload"}
 
 
@@ -422,12 +532,15 @@ async def handle_task_complete(db: AsyncSession, device: Device, payload: dict, 
 
 OP_HANDLERS = {
     SyncOpType.structure_create: handle_structure_create,
+    SyncOpType.candidate_confirm: handle_candidate_confirm,
+    SyncOpType.candidate_reject: handle_candidate_reject,
     SyncOpType.structure_update: handle_structure_update,
     SyncOpType.structure_delete: handle_structure_delete,
     SyncOpType.entrance_upsert: handle_entrance_upsert,
     SyncOpType.entrance_create: handle_entrance_create,
     SyncOpType.entrance_update: handle_entrance_update,
     SyncOpType.entrance_delete: handle_entrance_delete,
+    SyncOpType.unit_upsert: handle_unit_upsert,
     SyncOpType.unit_create: handle_unit_create,
     SyncOpType.unit_update: handle_unit_update,
     SyncOpType.unit_delete: handle_unit_delete,
@@ -465,6 +578,8 @@ async def sync_push(
                 return error_response(ErrorCode.VALIDATION_ERROR, status_code=422)
             payload = None
         validated.append((operation, operation_id, operation_type, payload))
+
+    zones = set(await assigned_zones(db, device.account_id))
 
     # Serialize pushes for this device and cursor allocations across devices.
     await db.execute(select(Device.id).where(Device.id == device.id).with_for_update())
@@ -506,10 +621,15 @@ async def sync_push(
         outcome = SyncOpStatus.rejected
         details = {}
         error = None
+        zone_id = None
         if payload is not None:
             try:
                 async with db.begin_nested():
-                    details = await OP_HANDLERS[operation_type](db, device, payload, operation_id)
+                    zone_id = await capture_zone(db, operation_type, payload)
+                    if zone_id is not None and zone_id not in zones:
+                        details = {"error": "ZONE_NOT_ASSIGNED"}
+                    else:
+                        details = await OP_HANDLERS[operation_type](db, device, payload, operation_id)
                     if details.get("status") == "sent_for_review":
                         outcome = SyncOpStatus.sent_for_review
                     elif "error" not in details:
@@ -519,7 +639,7 @@ async def sync_push(
 
         if outcome == SyncOpStatus.rejected:
             error = {
-                "code": details.get("error") if details.get("error") in {"OUTSIDE_ZONE", "NOT_FOUND", "VERSION_CONFLICT"} else ErrorCode.VALIDATION_ERROR,
+                "code": details.get("error") if details.get("error") in {"OUTSIDE_ZONE", "NOT_FOUND", "VERSION_CONFLICT", "ZONE_NOT_ASSIGNED"} else ErrorCode.VALIDATION_ERROR,
                 "message": "This operation could not be applied. Review the capture and try again.",
                 "requestId": str(uuid.uuid4()),
             }
@@ -528,7 +648,7 @@ async def sync_push(
         elif outcome == SyncOpStatus.applied:
             cursor += 1
             db.add(ChangeLog(
-                cursor=cursor, table_name="sync_operations", record_id=op.id, operation="INSERT",
+                cursor=cursor, zone_id=zone_id, table_name="sync_operations", record_id=op.id, operation="INSERT",
                 new_data={"opType": operation_type.value, "payload": payload},
                 device_id=device.id, sync_op_id=op.id,
             ))
@@ -586,14 +706,52 @@ async def sync_pull(
     )
 
 
+async def capture_zone(db, operation, payload):
+    kind = operation.value.split(".", 1)[0]
+    if operation in {SyncOpType.structure_create, SyncOpType.trace_submit} and "zoneId" in payload:
+        return uuid.UUID(payload["zoneId"])
+    if operation == SyncOpType.photo_attach and "ownerType" in payload:
+        owner_id = uuid.UUID(payload["ownerId"])
+        if payload["ownerType"] == "structure":
+            structure = await db.get(Structure, owner_id)
+            return structure.zone_id if structure else None
+        if payload["ownerType"] == "entrance":
+            entrance = await db.get(Entrance, owner_id)
+            structure = await db.get(Structure, entrance.structure_id) if entrance else None
+            return structure.zone_id if structure else None
+        return None
+    structure_id = payload.get("structureId")
+    if not structure_id and kind == "structure":
+        structure_id = payload.get("id")
+    if not structure_id and kind in {"entrance", "unit"}:
+        item = await db.get(Entrance if kind == "entrance" else Unit, uuid.UUID(payload["id"]))
+        structure_id = str(item.structure_id) if item else None
+    structure = await db.get(Structure, uuid.UUID(structure_id)) if structure_id else None
+    return structure.zone_id if structure else None
+
+
+DIRECT_ENTITIES = {
+    "structures": ("structure", Structure, structure_data),
+    "entrances": ("entrance", Entrance, entrance_data),
+    "units": ("unit", Unit, unit_data),
+    "photos": ("photo", Photo, photo_data),
+}
+
+
 SYNC_ENTITIES = {
     "structure.create": ("structure", Structure, structure_data),
+    "candidate.confirm": ("structure", Structure, structure_data),
+    "candidate.reject": ("structure", Structure, structure_data),
     "structure.update": ("structure", Structure, structure_data),
     "structure.delete": ("structure", Structure, structure_data),
     "entrance.upsert": ("entrance", Entrance, entrance_data),
     "entrance.create": ("entrance", Entrance, entrance_data),
     "entrance.update": ("entrance", Entrance, entrance_data),
     "entrance.delete": ("entrance", Entrance, entrance_data),
+    "unit.upsert": ("unit", Unit, unit_data),
+    "unit.create": ("unit", Unit, unit_data),
+    "unit.update": ("unit", Unit, unit_data),
+    "unit.delete": ("unit", Unit, unit_data),
     "photo.attach": ("photo", Photo, photo_data),
 }
 
@@ -613,24 +771,29 @@ async def pull_changes(
         return error_response("CURSOR_INVALID", status_code=422)
 
     rows = (await db.execute(
-        select(ChangeLog.cursor, SyncOperation.op_type, SyncOperation.result_payload)
-        .join(SyncOperation, ChangeLog.sync_op_id == SyncOperation.id)
+        select(ChangeLog, SyncOperation.op_type, SyncOperation.result_payload)
+        .outerjoin(SyncOperation, ChangeLog.sync_op_id == SyncOperation.id)
         .where(
-            ChangeLog.cursor > after, ChangeLog.device_id == device.id,
-            SyncOperation.op_type.in_([SyncOpType(name) for name in SYNC_ENTITIES]),
+            ChangeLog.cursor > after, ChangeLog.zone_id.in_(await assigned_zones(db, device.account_id)),
+            or_(SyncOperation.op_type.in_([SyncOpType(name) for name in SYNC_ENTITIES]),
+                and_(ChangeLog.sync_op_id.is_(None), ChangeLog.table_name.in_(DIRECT_ENTITIES))),
         )
         .order_by(ChangeLog.cursor).limit(limit + 1)
     )).all()
 
     changes = []
-    for sequence, operation, result in rows[:limit]:
-        entity_type, model, serialize = SYNC_ENTITIES[operation.value]
-        entity_id = uuid.UUID(result["id"])
+    for entry, operation, result in rows[:limit]:
+        if operation:
+            entity_type, model, serialize = SYNC_ENTITIES[operation.value]
+            entity_id = uuid.UUID(result["id"])
+        else:
+            entity_type, model, serialize = DIRECT_ENTITIES[entry.table_name]
+            entity_id = entry.record_id
         record = await db.get(model, entity_id)
-        archived = record is None or operation == SyncOpType.structure_delete or (
+        archived = entry.operation == "DELETE" or record is None or operation in {SyncOpType.structure_delete, SyncOpType.unit_delete, SyncOpType.candidate_reject} or (
             isinstance(record, Photo) and record.deleted_at is not None
         )
-        change = {"cursor": str(sequence), "entityType": entity_type, "entityId": entity_id,
+        change = {"cursor": str(entry.cursor), "entityType": entity_type, "entityId": entity_id,
                   "action": "archive" if archived else "upsert"}
         if not archived:
             change["data"] = serialize(record)
@@ -658,6 +821,8 @@ async def report_sync_status(
     device.pending_reported_at = counts.reportedAt
     device.last_seen_at = func.now()
     latest_seq = await db.scalar(select(func.max(SyncOperation.seq)).where(SyncOperation.device_id == device.id))
-    cursor = await db.scalar(select(func.max(ChangeLog.cursor)).where(ChangeLog.device_id == device.id))
+    cursor = await db.scalar(select(func.max(ChangeLog.cursor)).where(
+        ChangeLog.zone_id.in_(await assigned_zones(db, device.account_id))
+    ))
     await db.commit()
     return {"deviceStatus": "active", "lastAppliedSeq": latest_seq or 0, "serverCursor": str(cursor or 0)}

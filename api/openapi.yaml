@@ -3424,7 +3424,7 @@ components:
         targetType: { type: string, enum: [entrance, access_point] }
         targetId: { type: string, format: uuid }
         routable: { type: boolean }
-        distanceM: { type: number }
+        distanceM: { type: [number, "null"], description: "Null when this version has no nodes to measure from" }
         nodeId: { type: [string, "null"] }
         wasRoutableInPublished: { type: boolean }
 

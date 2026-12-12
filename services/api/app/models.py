@@ -38,12 +38,15 @@ class DuplicateDecision(str, enum.Enum):
 
 class SyncOpType(str, enum.Enum):
     structure_create = "structure.create"
+    candidate_confirm = "candidate.confirm"
+    candidate_reject = "candidate.reject"
     structure_update = "structure.update"
     structure_delete = "structure.delete"
     entrance_upsert = "entrance.upsert"
     entrance_create = "entrance.create"
     entrance_update = "entrance.update"
     entrance_delete = "entrance.delete"
+    unit_upsert = "unit.upsert"
     unit_create = "unit.create"
     unit_update = "unit.update"
     unit_delete = "unit.delete"
@@ -168,6 +171,12 @@ class Zone(Base):
     graph_versions = relationship("GraphVersion", back_populates="zone")
 
 
+class AccountZone(Base):
+    __tablename__ = "account_zones"
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), primary_key=True)
+
+
 class AccessPoint(Base):
     __tablename__ = "access_points"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
@@ -194,6 +203,8 @@ class Structure(Base):
     landmark_name = Column(String(120), nullable=True)
     source = Column(String(20), nullable=False)  # mapper, bootstrap
     bootstrap_confidence = Column(Float, nullable=True)
+    bootstrap_outcome = Column(String(20), nullable=True)
+    photo_missing = Column(Boolean, nullable=False, default=False)
     merged_into = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="SET NULL"), nullable=True, index=True)
     needs_verification = Column(Boolean, nullable=False, default=False)
     last_verified = Column(DateTime(timezone=True), nullable=True)
@@ -225,6 +236,7 @@ class Entrance(Base):
     is_primary = Column(Boolean, nullable=False, default=False)
     location = Column(JSONB, nullable=False)  # GeoJSON Point
     photo_id = Column(UUID(as_uuid=True), ForeignKey("photos.id", ondelete="SET NULL"), nullable=True)
+    photo_missing = Column(Boolean, nullable=False, default=False)
     snapped_node_id = Column(String(64), nullable=True)  # Graph node ID
     snapped_distance = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -279,7 +291,12 @@ class ServiceRecord(Base):
 class Trace(Base):
     __tablename__ = "traces"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
+    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=True, index=True)
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
+    purpose = Column(String(20), nullable=False, default="walk")
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    complete = Column(Boolean, nullable=False, default=True)
     device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     start_access_point_id = Column(UUID(as_uuid=True), ForeignKey("access_points.id", ondelete="SET NULL"), nullable=True)
     end_entrance_id = Column(UUID(as_uuid=True), ForeignKey("entrances.id", ondelete="SET NULL"), nullable=True)
@@ -360,6 +377,8 @@ class SyncOperation(Base):
 
 class ChangeLog(Base):
     __tablename__ = "change_log"
+    __table_args__ = (Index("ix_change_log_zone_cursor", "zone_id", "cursor"),)
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="SET NULL"), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     cursor = Column(BigInteger, nullable=False, unique=True, index=True)
     table_name = Column(String(64), nullable=False)
@@ -388,6 +407,9 @@ class AuditLog(Base):
 
 class GraphVersion(Base):
     __tablename__ = "graph_versions"
+    base_version_id = Column(UUID(as_uuid=True), ForeignKey("graph_versions.id", ondelete="SET NULL"), nullable=True)
+    removed_edge_ids = Column(JSONB, nullable=False, default=list)
+    failure_reason = Column(String(160), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
     status = Column(String(20), nullable=False, default="draft")  # draft, published, failed
@@ -408,6 +430,7 @@ class GraphVersion(Base):
 
 class Incident(Base):
     __tablename__ = "incidents"
+    pinned_route = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated ID for idempotency
     status = Column(SQLEnum(IncidentStatus), nullable=False, default=IncidentStatus.incoming, index=True)
