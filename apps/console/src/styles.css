@@ -45,3 +45,12 @@ button {
 .review-items li { padding: .8rem 0; border-bottom: 1px solid #c5d8cc; }
 .review-items label { display: flex; align-items: center; }
 button:disabled { opacity: .55; }
+
+.route-preview { width: 100%; height: auto; background: #eef4ee; border-radius: .45rem; }
+.entrance-photo { max-width: 100%; height: auto; }
+.checkbox { display: flex; align-items: center; }
+.review-list { padding-left: 1.25rem; }
+.review-list li { margin-block: 1rem; }
+textarea { min-height: 4rem; font: inherit; }
+
+.dispatch-escalated { border-inline-start: .3rem solid #9c3e1e; padding-inline-start: .7rem; }

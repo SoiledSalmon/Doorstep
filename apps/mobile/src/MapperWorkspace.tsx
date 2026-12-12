@@ -14,6 +14,8 @@ import { enqueueOperation, readPendingOperations } from './storage/sync-queue';
 
 type Zone = components['schemas']['Zone'];
 type ZonePackage = components['schemas']['ZonePackage'];
+type Task = components['schemas']['VerificationTask'];
+type TaskResult = components['schemas']['OpTaskComplete']['result'];
 type Fix = components['schemas']['Fix'];
 type Session = components['schemas']['Session'];
 type Credentials = { session: Session; deviceId: string };
@@ -39,10 +41,15 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
   const [unitEntrance, setUnitEntrance] = useState<string>();
   const [status, setStatus] = useState('');
   const [queuedCandidates, setQueuedCandidates] = useState<string[]>([]);
+  const [taskId, selectTask] = useState<string>();
+  const [taskNote, setTaskNote] = useState('');
+  const [queuedTasks, setQueuedTasks] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   async function reloadPending() {
     const pending = await readPendingOperations(db, deviceId);
+    setQueuedTasks(pending.flatMap(op =>
+      op.type === 'task.complete' && 'taskId' in op.payload ? [op.payload.taskId] : []));
     setQueuedCandidates(pending.flatMap(op =>
       (op.type === 'candidate.confirm' || op.type === 'candidate.reject') && 'structureId' in op.payload && op.payload.structureId
         ? [op.payload.structureId] : []));
@@ -218,6 +225,22 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
     onSaved();
   }
 
+  async function completeTask(task: Task, result: TaskResult) {
+    await enqueueOperation(db, deviceId, {
+      clientOpId: randomUUID(), type: 'task.complete', capturedAt: new Date().toISOString(),
+      payload: { taskId: task.id, result, note: taskNote.trim() || undefined },
+    });
+    selectTask(undefined);
+    setTaskNote('');
+    await reloadPending();
+    onSaved();
+    setStatus('Verification saved. Sync to send it.');
+  }
+
+  const visibleTasks = snapshot?.tasks.filter(task => task.status === 'open' || task.status === 'assigned')
+    .sort((a, b) => a.priority - b.priority) ?? [];
+  const task = visibleTasks.find(item => item.id === taskId);
+
   async function showClaim(unitId: string) {
     const { session } = await online();
     const { data, error } = await createDoorstepClient(origin).POST('/units/{unitId}/claim-codes', {
@@ -304,6 +327,29 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
               setWalk(undefined);
               setStatus('Interrupted walk discarded.');
             })} />
+        </>}
+        {visibleTasks.length > 0 && <>
+          <Text accessibilityRole="header">Verification tasks</Text>
+          {visibleTasks.map(item => {
+            const target = snapshot.structures.find(building => building.id === item.target.id);
+            const targetName = target?.code || target?.landmarkName;
+            const title = 'P' + item.priority + ' · ' + item.reason.replaceAll('_', ' ') +
+              (targetName ? ' · ' + targetName : '') + (queuedTasks.includes(item.id) ? ' · queued' : '');
+            return <Button key={item.id} disabled={busy || queuedTasks.includes(item.id)} title={title}
+              onPress={() => { selectTask(item.id); setTaskNote(''); }} />;
+          })}
+        </>}
+        {task && <>
+          {task.warning ? <Text>This location changed. Refresh the zone or contact a reviewer.</Text> : <>
+            <TextInput value={taskNote} onChangeText={setTaskNote} maxLength={1000}
+              accessibilityLabel="Verification note" placeholder="Optional verification note" />
+            <Button title="Verified unchanged" disabled={busy} onPress={() => void run(() => completeTask(task, 'verified_unchanged'))} />
+            <Button title="Corrected" disabled={busy} onPress={() => void run(() => completeTask(task, 'corrected'))} />
+            <Button title="Could not find" disabled={busy} onPress={() => void run(() => completeTask(task, 'not_found'))} />
+            <Button title="Appears demolished" disabled={busy} onPress={() => void run(() => completeTask(task, 'demolished'))} />
+            <Button title="Could not visit" disabled={busy} onPress={() => void run(() => completeTask(task, 'could_not_visit'))} />
+          </>}
+          <Button title="Close task" onPress={() => selectTask(undefined)} />
         </>}
         <Button title="Sync now" disabled={busy} onPress={() => void run(synchronize)} />
       </>}

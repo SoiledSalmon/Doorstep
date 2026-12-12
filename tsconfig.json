@@ -19,6 +19,7 @@
     "scripts/smoke-review.mts",
     "scripts/smoke-route.mts",
     "scripts/smoke-bootstrap.mts",
-    "scripts/smoke-resident.mts"
+    "scripts/smoke-resident.mts",
+    "scripts/smoke-dispatch.mts"
   ]
 }

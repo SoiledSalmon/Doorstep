@@ -6,13 +6,15 @@ import { subscribeToEvents } from './live';
 import { Review } from './Review';
 import { GraphReview } from './GraphReview';
 import { DispatchQueue } from './DispatchQueue';
+import { ResponderPage } from './ResponderPage';
+import { LocationSharePage } from './LocationSharePage';
 import './styles.css';
 
 const origin = import.meta.env.DEV ? 'http://localhost:4010' : window.location.origin;
 const api = createDoorstepClient(origin);
 
 function Console() {
-  const [account, setAccount] = useState<{ username: string; role: string }>();
+  const [account, setAccount] = useState<{ id: string; username: string; role: string }>();
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState('');
@@ -27,7 +29,7 @@ function Console() {
     return subscribeToEvents(origin, token, event => {
       if (event.type.startsWith('graph.')) setGraphRevision(value => value + 1);
       if (event.type.startsWith('review.')) setReviewRevision(value => value + 1);
-      if (event.type.startsWith('incident.')) setDispatchRevision(value => value + 1);
+      if ((event.type.startsWith('incident.') || event.type === 'system.public_address_changed')) setDispatchRevision(value => value + 1);
     }, state => {
       setConnection(state);
       if (state === 'sign-in-required') {
@@ -75,7 +77,7 @@ function Console() {
           <p>Signed in as {account.username} · {account.role}</p>
           {connection && <p role="status">Live updates · {connection.replaceAll('-', ' ')}</p>}
           {(account.role === 'admin' || account.role === 'dispatcher') &&
-            <DispatchQueue origin={origin} token={token} revision={dispatchRevision} />}
+            <DispatchQueue origin={origin} token={token} accountId={account.id} revision={dispatchRevision} />}
           {(account.role === 'reviewer' || account.role === 'admin') &&
             <>
               <nav aria-label="Reviewer tools">
@@ -98,4 +100,7 @@ function Console() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Console />);
+const responder = /^\/responder\/([a-f0-9]{64})\/?$/.exec(window.location.pathname);
+const locationShare = /^\/location-share\/([a-f0-9]{64})\/?$/.exec(window.location.pathname);
+createRoot(document.getElementById('root')!).render(responder ? <ResponderPage origin={origin} token={responder[1]} /> :
+  locationShare ? <LocationSharePage origin={origin} token={locationShare[1]} /> : <Console />);

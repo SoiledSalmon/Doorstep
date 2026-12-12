@@ -809,6 +809,7 @@ paths:
                     required: [data]
                     properties:
                       data: { type: array, items: { $ref: "#/components/schemas/StructureSearchHit" } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
 
   /structures/{structureId}:
     get:
@@ -1753,6 +1754,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Incident" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
 
   /incidents/{incidentId}:
     get:
@@ -1786,6 +1789,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Incident" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
 
   /incidents/{incidentId}/lock:
     post:

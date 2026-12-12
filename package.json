@@ -15,7 +15,8 @@
     "test:review": "node scripts/smoke-review.mts",
     "test:route": "node scripts/smoke-route.mts",
     "test:bootstrap": "node scripts/smoke-bootstrap.mts",
-    "test:resident": "node scripts/smoke-resident.mts"
+    "test:resident": "node scripts/smoke-resident.mts",
+    "test:dispatch": "node scripts/smoke-dispatch.mts"
   },
   "devDependencies": {
     "@stoplight/prism-cli": "^5.15.0",

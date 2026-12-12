@@ -4136,6 +4136,7 @@ export interface operations {
                     };
                 };
             };
+            422: components["responses"]["Unprocessable"];
         };
     };
     getStructure: {
@@ -5309,6 +5310,8 @@ export interface operations {
                     "application/json": components["schemas"]["Incident"];
                 };
             };
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getIncident: {
@@ -5357,6 +5360,8 @@ export interface operations {
                     "application/json": components["schemas"]["Incident"];
                 };
             };
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     claimIncident: {
