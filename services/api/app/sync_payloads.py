@@ -171,6 +171,9 @@ def validated_payload(operation: str, payload: dict) -> dict:
         schema = payload_model("TaskResult", {"taskId": UUID, "result": Literal[
             "verified_unchanged", "corrected", "not_found", "demolished", "could_not_visit"
         ]}, {"note": str, "position": Fix, "evidencePhotoIds": list[UUID]})
+    elif operation == "grievance.create" and "input" in payload:
+        from app.grievances import Report
+        schema = payload_model("GrievanceCapture", {"grievanceId": UUID, "input": Report})
     if schema is None:
         raise ValueError("Unsupported sync operation")
     return schema.model_validate(payload).model_dump(mode="json", by_alias=True, exclude_unset=True)

@@ -10,7 +10,8 @@ from app.database import get_registry_db
 from app.security import require_dispatcher, require_mapper
 from app.devices import verify_device_not_revoked
 from app.errors import error_response
-from app.models import Account, Device, Incident, Structure, Unit
+from app.models import Account, Device, Incident, IncidentStatus, ResidentBinding, Structure, Unit
+from app.residents import current_resident, signed
 from app.zone_scope import assigned_zones
 from app.config import settings
 import httpx
@@ -127,7 +128,7 @@ async def occupant_context(
     if incident is None:
         raise HTTPException(status_code=404, headers={"Cache-Control": "no-store"})
     context = {"status": "not_located", "occupants": [], "checkedAt": datetime.now(timezone.utc)}
-    if incident.unit_id is None:
+    if incident.unit_id is None or incident.status in (IncidentStatus.closed, IncidentStatus.cancelled):
         return context
     try:
         result = await call_vault("/v1/disclosures", "POST", {
@@ -170,3 +171,43 @@ async def withdraw_consent(
     except httpx.RequestError:
         pass
     return vault_unavailable()
+
+
+async def active_unit_ids(db, device_id):
+    return (await db.scalars(select(ResidentBinding.unit_id).where(
+        ResidentBinding.device_id == device_id, ResidentBinding.status == "active").order_by(ResidentBinding.unit_id))).all()
+
+
+@router.get("/residents/me/consents")
+async def resident_consents(response: Response, db: AsyncSession = Depends(get_registry_db),
+                           device: Device = Depends(current_resident)):
+    response.headers["Cache-Control"] = "no-store"
+    results = []
+    try:
+        for unit in await active_unit_ids(db, device.id):
+            results.extend(await call_vault(f"/v1/units/{unit}/consents"))
+    except httpx.HTTPError:
+        return vault_unavailable()
+    return results
+
+
+@router.post("/residents/me/consents/withdrawals")
+async def resident_withdraw(body: ConsentWithdrawal, response: Response,
+                            key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
+                            db: AsyncSession = Depends(get_registry_db), device: Device = Depends(current_resident)):
+    response.headers["Cache-Control"] = "no-store"
+    for unit in await active_unit_ids(db, device.id):
+        payload = {**body.model_dump(mode="json", exclude_none=True), "unitRef": str(unit),
+                   "requestedBy": {"kind": "resident_device", "id": str(device.id)}}
+        scoped = signed(f"withdraw:{unit}:{device.id}:{key}")
+        try:
+            return await call_vault("/v1/withdrawals", "POST", payload, idempotency_key=scoped)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                continue
+            if error.response.status_code == 422:
+                return error_response("IDEMPOTENCY_KEY_REUSED", status_code=422)
+            return vault_unavailable()
+        except httpx.RequestError:
+            return vault_unavailable()
+    raise HTTPException(404, headers={"Cache-Control": "no-store"})

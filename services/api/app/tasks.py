@@ -1,16 +1,15 @@
 """Verification tasks shared by staff triage and mapper sync."""
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_registry_db
-from app.dispatch import Intent
 from app.errors import error_response
 from app.models import Account, AccountRole, AuditLog, Photo, Structure, StructureStatus, Task, TaskPriority, TaskStatus
 from app.residents import Fix
@@ -19,9 +18,11 @@ from app.task_records import TASK_STATUS, evidence_event, evidence_for, log_task
 from app.zone_scope import assigned_zones
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+Intent = Annotated[UUID, Header(alias="Idempotency-Key")]
 task_reader = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.mapper)
 task_contributor = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
 OPEN = (TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress)
+TASK_ZONE = func.coalesce(Task.zone_id, Structure.zone_id)
 
 
 class Triage(BaseModel):
@@ -45,9 +46,9 @@ def priority_value(number):
 
 
 async def scoped_query(db, account):
-    query = select(Task, Structure).join(Structure, Task.structure_id == Structure.id)
+    query = select(Task, Structure, TASK_ZONE).outerjoin(Structure, Task.structure_id == Structure.id)
     if account.role == AccountRole.mapper:
-        query = query.where(Structure.zone_id.in_(await assigned_zones(db, account.id)),
+        query = query.where(TASK_ZONE.in_(await assigned_zones(db, account.id)),
                             or_(Task.assigned_to == account.id, Task.assigned_to.is_(None)))
     return query
 
@@ -59,7 +60,7 @@ async def list_tasks(zone_id: UUID | None = Query(None, alias="zoneId"), status:
                      account: Account = Depends(task_reader), db: AsyncSession = Depends(get_registry_db)):
     query = await scoped_query(db, account)
     if zone_id:
-        query = query.where(Structure.zone_id == zone_id)
+        query = query.where(TASK_ZONE == zone_id)
     if status:
         values = status.split(",")
         if not set(values) <= set(TASK_STATUS.values()):
@@ -89,7 +90,7 @@ async def list_tasks(zone_id: UUID | None = Query(None, alias="zoneId"), status:
     if len(rows) > limit:
         task = rows[limit - 1][0]
         next_cursor = f"{task.priority.value[1:]}|{task.created_at.isoformat()}|{task.id}"
-    return {"data": [package_task(task, structure.zone_id, structure) for task, structure in rows[:limit]],
+    return {"data": [package_task(task, task_zone, structure) for task, structure, task_zone in rows[:limit]],
             "nextCursor": next_cursor}
 
 
@@ -107,20 +108,20 @@ async def get_task_row(db, account, task_id, *, lock=False):
 
 @router.get("/{task_id}")
 async def get_task(task_id: UUID, account: Account = Depends(task_reader), db: AsyncSession = Depends(get_registry_db)):
-    task, structure = await get_task_row(db, account, task_id)
-    return package_task(task, structure.zone_id, structure)
+    task, structure, zone_id = await get_task_row(db, account, task_id)
+    return package_task(task, zone_id, structure)
 
 
 @router.patch("/{task_id}")
 async def triage(task_id: UUID, body: Triage, account: Account = Depends(require_reviewer),
                  db: AsyncSession = Depends(get_registry_db)):
-    task, structure = await get_task_row(db, account, task_id, lock=True)
+    task, structure, zone_id = await get_task_row(db, account, task_id, lock=True)
     if task.status not in OPEN:
         return error_response("VERSION_CONFLICT", status_code=409)
     if "assigneeId" in body.model_fields_set:
         assignee = await db.get(Account, body.assigneeId) if body.assigneeId else None
         if body.assigneeId and (not assignee or assignee.role != AccountRole.mapper or assignee.disabled
-                                or structure.zone_id not in await assigned_zones(db, assignee.id)):
+                                or zone_id not in await assigned_zones(db, assignee.id)):
             return error_response("VALIDATION_ERROR", status_code=422)
         task.assigned_to = body.assigneeId
         task.status = TaskStatus.assigned if body.assigneeId else TaskStatus.open
@@ -130,8 +131,8 @@ async def triage(task_id: UUID, body: Triage, account: Account = Depends(require
         task.priority = priority_value(body.priority)
     db.add(AuditLog(account_id=account.id, action="task.triage", target_type="task", target_id=task.id,
                     details={"changed": sorted(body.model_fields_set), "note": body.note}))
-    await log_tasks(db, [task], structure.zone_id, account.id)
-    result = package_task(task, structure.zone_id, structure)
+    await log_tasks(db, [task], zone_id, account.id)
+    result = package_task(task, zone_id, structure)
     await db.commit()
     return result
 
@@ -139,7 +140,7 @@ async def triage(task_id: UUID, body: Triage, account: Account = Depends(require
 @router.post("/{task_id}/evidence", status_code=201)
 async def add_evidence(task_id: UUID, body: Evidence, intent: Intent, account: Account = Depends(task_contributor),
                        db: AsyncSession = Depends(get_registry_db)):
-    task, structure = await get_task_row(db, account, task_id, lock=True)
+    task, structure, zone_id = await get_task_row(db, account, task_id, lock=True)
     key = uuid5(account.id, f"task:{task.id}:{intent}")
     events = jsonable_encoder(evidence_for(task))
     values = body.model_dump(mode="json", exclude_none=True, exclude={"sourceType"})
@@ -153,12 +154,12 @@ async def add_evidence(task_id: UUID, body: Evidence, intent: Intent, account: A
         return error_response("VERSION_CONFLICT", status_code=409)
     if body.photoIds:
         allowed = (await db.scalars(select(Photo.id).where(Photo.id.in_(body.photoIds),
-                                  Photo.structure_id == structure.id, Photo.deleted_at.is_(None)))).all()
+                                  Photo.structure_id == (structure.id if structure else None), Photo.deleted_at.is_(None)))).all()
         if set(allowed) != set(body.photoIds):
             return error_response("VALIDATION_ERROR", status_code=422)
     event = evidence_event(body.sourceType, values, event_id=key)
     task.evidence = {**(task.evidence or {}), "events": [*events, event]}
-    await log_tasks(db, [task], structure.zone_id, account.id)
+    await log_tasks(db, [task], zone_id, account.id)
     await db.commit()
     return event
 

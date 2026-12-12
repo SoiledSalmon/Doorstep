@@ -98,8 +98,8 @@ async def get_zone_package(
         select(RetiredCode).join(Structure).where(Structure.zone_id == zone_id).order_by(RetiredCode.code)
     )).all()
     tasks = (await db.scalars(
-        select(Task).join(Structure).where(
-            Structure.zone_id == zone_id, (Task.assigned_to == device.account_id) | Task.assigned_to.is_(None)
+        select(Task).outerjoin(Structure).where(
+            func.coalesce(Task.zone_id, Structure.zone_id) == zone_id, (Task.assigned_to == device.account_id) | Task.assigned_to.is_(None)
         ).order_by(Task.id)
     )).all()
 

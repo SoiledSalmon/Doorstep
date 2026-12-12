@@ -3,12 +3,13 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
 import secrets
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, AwareDatetime
 from sqlalchemy import delete, func, select, text
@@ -16,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.client_address import client_address
 from app.code_module import spoken_form
 from app.config import settings
 from app.database import get_registry_db
@@ -24,7 +26,7 @@ from app.live import append_event
 from app.models import (Account, AccountRole, AuditLog, ClaimCode, Device, DeviceKind, Incident, IncidentStatus,
                         IncidentTimeline, ResidentBinding, ResidentClaimLimit, SosReceipt, Structure,
                         StructureStatus, Unit)
-from app.security import require_role
+from app.security import get_current_account, require_reviewer, require_role
 from app.zone_scope import assigned_zones
 
 router = APIRouter()
@@ -56,6 +58,15 @@ async def current_resident(authorization: str = Header(""), db: AsyncSession = D
     if not device or not authenticates(device, authorization):
         raise HTTPException(401, detail="UNAUTHENTICATED")
     return device
+
+
+async def authenticated_reporter(db, header):
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer":
+        raise HTTPException(401)
+    if token.count(".") == 1:
+        return await current_resident("Bearer " + token, db)
+    return await get_current_account(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token), db)
 
 
 class ClaimRequest(BaseModel):
@@ -164,7 +175,7 @@ async def redeem_claim(body: ClaimRequest, intent: Intent, request: Request, aut
     replay = (claim and claim.used_by_device_id == body.deviceId and claim.redeem_intent == intent
               and claim.used_at and claim.used_at > now - timedelta(minutes=10))
     if not replay:
-        allowed = await check_attempt_limits(db, body.deviceId, request.client.host if request.client else "-", now)
+        allowed = await check_attempt_limits(db, body.deviceId, await client_address(request), now)
         if not allowed:
             await db.commit()
             response = error_response("RATE_LIMITED", status_code=429)
@@ -302,3 +313,36 @@ async def send_sos(body: SosRequest, intent: Intent, db: AsyncSession = Depends(
     await db.commit()
     return JSONResponse(jsonable_encoder(result), status_code=200 if already_open else 201,
                         headers={"Cache-Control": "no-store"})
+
+
+class RevokeBindings(BaseModel):
+    reason: Literal["removal_request", "device_lost", "admin"]
+    bindingIds: list[UUID] | None = Field(None, max_length=100)
+
+
+@router.post("/units/{unit_id}/resident-bindings/revocation")
+async def revoke_unit_bindings(unit_id: UUID, body: RevokeBindings, intent: Intent,
+                               actor: Account = Depends(require_reviewer), db: AsyncSession = Depends(get_registry_db)):
+    if not await db.get(Unit, unit_id, with_for_update=True):
+        raise HTTPException(404)
+    receipt_id = uuid5(actor.id, f"revoke-bindings:{unit_id}:{intent}")
+    receipt = await db.get(AuditLog, receipt_id)
+    identity = signed(body.model_dump_json())
+    if receipt:
+        if receipt.details["requestHash"] != identity:
+            return error_response("IDEMPOTENCY_KEY_REUSED", status_code=422)
+        return {"revokedBindingIds": receipt.details["revokedBindingIds"]}
+    selection = select(ResidentBinding).where(ResidentBinding.unit_id == unit_id)
+    if body.bindingIds is not None:
+        selection = selection.where(ResidentBinding.id.in_(body.bindingIds))
+    bindings = (await db.scalars(selection.order_by(ResidentBinding.id).with_for_update())).all()
+    ids = []
+    now = datetime.now(timezone.utc)
+    for binding in bindings:
+        if binding.status == "active":
+            binding.status, binding.revoked_by, binding.revoked_at = "revoked", actor.role.value, now
+            ids.append(str(binding.id))
+    db.add(AuditLog(id=receipt_id, account_id=actor.id, action="resident.unit_revocation", target_type="unit",
+                    target_id=unit_id, details={"requestHash": identity, "reason": body.reason, "revokedBindingIds": ids}))
+    await db.commit()
+    return {"revokedBindingIds": ids}

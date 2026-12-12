@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 from app.database import get_registry_db
 from app.security import get_current_account, require_staff
 from app.devices import verify_device_not_revoked
-from app.models import Photo, Structure, Device, Account
+from app.models import Grievance, Photo, ResidentBinding, Structure, Device, Account
+from app.residents import authenticated_reporter
 
 router = APIRouter(prefix="/photos", tags=["photos"])
 
@@ -152,14 +153,29 @@ async def upload_declared_photo(
     photo_id: uuid.UUID,
     request: Request,
     sha256: str = Header(alias="X-Content-Sha256", pattern=r"^[a-f0-9]{64}$"),
+    authorization: str = Header(""),
     db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_staff),
 ):
+    actor = await authenticated_reporter(db, authorization)
     photo = await db.get(Photo, photo_id, with_for_update=True)
-    device = await db.get(Device, photo.uploaded_by) if photo and photo.uploaded_by else None
-    if not photo or not device or device.account_id != account.id:
+    if not photo:
         return error_response("PHOTO_NOT_DECLARED", status_code=409)
-    if device.revoked:
+    device = await db.get(Device, photo.uploaded_by) if photo.uploaded_by else None
+    if isinstance(actor, Device):
+        report = await db.scalar(select(Grievance).where(Grievance.source_device_id == actor.id,
+                                 Grievance.photo_ids.contains([str(photo_id)])))
+        binding = (report.report_info or {}).get("unitId") if report else None
+        authorized = bool(binding and await db.scalar(select(ResidentBinding.id).where(
+            ResidentBinding.device_id == actor.id, ResidentBinding.unit_id == uuid.UUID(binding),
+            ResidentBinding.status == "active").limit(1)))
+    else:
+        authorized = bool(device and device.account_id == actor.id)
+        if not authorized:
+            authorized = bool(await db.scalar(select(Grievance.id).where(
+                Grievance.source_account_id == actor.id, Grievance.photo_ids.contains([str(photo_id)])).limit(1)))
+    if not authorized:
+        return error_response("PHOTO_NOT_DECLARED", status_code=409)
+    if device and device.revoked:
         return error_response("DEVICE_REVOKED", status_code=403)
     return await store_declared_jpeg(db, photo, request, sha256)
 

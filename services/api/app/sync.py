@@ -21,6 +21,8 @@ from app.models import (
     Account, AccountRole, Zone, AccessPoint,
 )
 from app.errors import ErrorCode, error_response
+from app.grievances import Report, resolve_staff_target, write_report
+from app.dispatch import sign
 from app.sync_payloads import validated_payload
 from app.code_module import detect_duplicates, create_duplicate_candidate
 from app.live import append_event
@@ -367,7 +369,7 @@ async def handle_service_create(db: AsyncSession, device: Device, payload: dict,
         structure_id=uuid.UUID(payload["structureId"]),
         unit_id=uuid.UUID(payload["unitId"]),
         type=payload["type"],
-        source=payload["source"],
+        source="mapper",
         supply_hours=payload["supplyHours"],
         quality=payload["quality"],
         shared_with_count=payload.get("sharedWithCount", 0),
@@ -488,6 +490,20 @@ async def handle_photo_attach(db: AsyncSession, device: Device, payload: dict, c
 
 async def handle_grievance_create(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
     """Handle grievance.create operation."""
+    if "input" in payload:
+        body = Report.model_validate(payload["input"])
+        structure, unit, error = await resolve_staff_target(db, body.target)
+        if error:
+            return {"error": "NOT_FOUND"}
+        if structure.zone_id not in await assigned_zones(db, device.account_id):
+            return {"error": "ZONE_NOT_ASSIGNED"}
+        if await db.get(Grievance, uuid.UUID(payload["grievanceId"])):
+            return {"error": "VERSION_CONFLICT"}
+        report, error = await write_report(db, body, structure, unit, client_op_id, "mapper",
+            sign("report-actor", device.account_id), account_id=device.account_id, device_id=device.id,
+            report_id=uuid.UUID(payload["grievanceId"]))
+        return {"id": str(report.id), "zoneId": structure.zone_id} if report else {"error": "VALIDATION_ERROR"}
+
     grievance = Grievance(
         id=uuid.UUID(payload["id"]),
         structure_id=uuid.UUID(payload["structureId"]),
@@ -495,7 +511,7 @@ async def handle_grievance_create(db: AsyncSession, device: Device, payload: dic
         source=payload["source"],
         source_device_id=device.id,
         source_account_id=device.account_id,
-        weight=payload.get("weight", 0.1),
+        weight=0.1,
         position=payload.get("position"),
         photo_ids=payload.get("photoIds", []),
         description=payload.get("description"),
@@ -511,8 +527,8 @@ async def handle_task_complete(db: AsyncSession, device: Device, payload: dict, 
         return {"error": "NOT_FOUND"}
     if task.status in (TaskStatus.completed, TaskStatus.cancelled):
         return {"error": "VERSION_CONFLICT"}
-    structure = await db.get(Structure, task.structure_id)
-    if not structure or structure.status == StructureStatus.retired:
+    structure = await db.get(Structure, task.structure_id) if task.structure_id else None
+    if (not structure and not task.zone_id) or (structure and structure.status == StructureStatus.retired):
         return {"error": "VERSION_CONFLICT"}
     outcome = payload.get("result", "verified_unchanged")
     photo_ids = set(payload.get("evidencePhotoIds") or [])
@@ -520,7 +536,7 @@ async def handle_task_complete(db: AsyncSession, device: Device, payload: dict, 
         return {"error": "VALIDATION_ERROR"}
     if photo_ids:
         actual = await db.scalars(select(Photo.id).where(Photo.id.in_([uuid.UUID(key) for key in photo_ids]),
-                                                        Photo.structure_id == structure.id, Photo.deleted_at.is_(None)))
+                                                        Photo.structure_id == (structure.id if structure else None), Photo.deleted_at.is_(None)))
         if {str(key) for key in actual.all()} != photo_ids:
             return {"error": "VALIDATION_ERROR"}
     event = evidence_event("mapper_observation", {"refId": str(task.id), "refType": "task",
@@ -533,14 +549,14 @@ async def handle_task_complete(db: AsyncSession, device: Device, payload: dict, 
     task.completed_at = func.now()
     task.completed_by = device.account_id
     task.verification_method = "mapper_visit"
-    if outcome in {"verified_unchanged", "corrected"}:
+    if structure and outcome in {"verified_unchanged", "corrected"}:
         structure.last_verified = func.now()
         structure.verification_method = "mapper_visit"
         structure.needs_verification = False
-    elif outcome in {"not_found", "demolished"}:
+    elif structure and outcome in {"not_found", "demolished"}:
         structure.needs_verification = True
     await db.flush()
-    return {"id": str(task.id), "structureId": str(structure.id)}
+    return {"id": str(task.id), "structureId": str(structure.id) if structure else None}
 
 
 OP_HANDLERS = {
@@ -659,13 +675,17 @@ async def sync_push(
             op.payload = {}
             details = {"error": error}
         elif outcome == SyncOpStatus.applied:
+            if operation_type == SyncOpType.grievance_create and details.get("zoneId"):
+                zone_id = details.pop("zoneId")
+                await db.flush()
+                cursor = await db.scalar(select(func.max(ChangeLog.cursor))) or 0
             cursor += 1
             db.add(ChangeLog(
                 cursor=cursor, zone_id=zone_id, table_name="sync_operations", record_id=op.id, operation="INSERT",
                 new_data={"opType": operation_type.value, "payload": payload},
                 device_id=device.id, sync_op_id=op.id,
             ))
-            if operation_type == SyncOpType.task_complete:
+            if operation_type == SyncOpType.task_complete and details.get("structureId"):
                 cursor += 1
                 db.add(ChangeLog(cursor=cursor, zone_id=zone_id, table_name="structures",
                                  record_id=uuid.UUID(details["structureId"]), operation="UPDATE", device_id=device.id))
@@ -739,7 +759,9 @@ async def capture_zone(db, operation, payload):
         return None
     if operation == SyncOpType.task_complete:
         task = await db.get(Task, uuid.UUID(payload["taskId"]))
-        structure = await db.get(Structure, task.structure_id) if task else None
+        if task and task.zone_id:
+            return task.zone_id
+        structure = await db.get(Structure, task.structure_id) if task and task.structure_id else None
         return structure.zone_id if structure else None
     structure_id = payload.get("structureId")
     if not structure_id and kind == "structure":
@@ -820,7 +842,7 @@ async def pull_changes(
                   "action": "archive" if archived else "upsert"}
         if not archived:
             if isinstance(record, Task):
-                structure = await db.get(Structure, record.structure_id)
+                structure = await db.get(Structure, record.structure_id) if record.structure_id else None
                 change["data"] = serialize(record, entry.zone_id, structure)
             else:
                 change["data"] = serialize(record)

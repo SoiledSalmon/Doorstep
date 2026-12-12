@@ -143,6 +143,12 @@ async def get_client_config():
         "maxConcurrentRequests": settings.max_concurrent_requests,
         "codePrefix": "RV",  # From zone config
         "gpsAccuracyThreshold": 20,  # meters
+        "gpsAccuracyThresholdM": 20,
+        "snapThresholdM": 20,
+        "photoMaxBytes": 5 * 1024 * 1024,
+        "sosEscalateAfterSeconds": SOS_ESCALATION_SECONDS,
+        "lockTtlSeconds": LOCK_TTL_SECONDS,
+        "emergencyNumberDenyList": sorted(settings.get_emergency_numbers()),
         "photoMaxSizeBytes": 5 * 1024 * 1024,  # 5MB
         "photoAllowedTypes": ["image/jpeg", "image/png", "image/webp"],
         "syncPullPageSize": 100,
@@ -270,6 +276,7 @@ from app.photos import router as photos_router
 from app.registry import router as registry_router
 from app.review import router as review_router
 from app.graph import router as graph_router
+from app.traces import router as traces_router
 from app.routing import router as routing_router
 from app.walk_route import router as walk_route_router
 from app.tasks import router as tasks_router
@@ -277,10 +284,9 @@ from app.grievances import router as grievances_router
 from app.dispatch import router as dispatch_router
 from app.location_share import router as location_share_router
 from app.registry_query import router as registry_query_router
-from app.incidents import router as incidents_router
+from app.incidents import LOCK_TTL_SECONDS, SOS_ESCALATION_SECONDS, router as incidents_router
 from app.residents import router as residents_router
 from app.consent import router as consent_router
-from app.public import router as public_router
 from app.live import router as live_router
 from app.imagery import router as imagery_router
 
@@ -295,6 +301,7 @@ api_router.include_router(registry_router)
 api_router.include_router(registry_query_router)
 api_router.include_router(review_router)
 api_router.include_router(graph_router)
+api_router.include_router(traces_router)
 api_router.include_router(routing_router)
 api_router.include_router(walk_route_router)
 api_router.include_router(tasks_router)
@@ -304,7 +311,6 @@ api_router.include_router(location_share_router)
 api_router.include_router(incidents_router)
 api_router.include_router(residents_router)
 api_router.include_router(consent_router)
-api_router.include_router(public_router)
 api_router.include_router(live_router)
 api_router.include_router(imagery_router)
 

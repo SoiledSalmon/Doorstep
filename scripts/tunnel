@@ -2,7 +2,7 @@
 # Start a Quick Tunnel to the console and publish its base URL.
 set -euo pipefail
 
-console_port="${DOORSTEP_CONSOLE_PORT:-8080}"
+console_port="${DOORSTEP_TUNNEL_PORT:-8081}"
 cloudflared tunnel --url "http://localhost:${console_port}" --no-autoupdate 2>&1 |
 while IFS= read -r line; do
     printf '%s\n' "$line"

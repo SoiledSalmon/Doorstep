@@ -581,8 +581,10 @@ class SosReceipt(Base):
 
 class Task(Base):
     __tablename__ = "tasks"
+    __mapper_args__ = {"eager_defaults": True}
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=True, index=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
+    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=True, index=True)
     priority = Column(SQLEnum(TaskPriority), nullable=False, index=True)
     status = Column(SQLEnum(TaskStatus), nullable=False, default=TaskStatus.open, index=True)
     title = Column(String(200), nullable=False)
@@ -601,6 +603,8 @@ class Task(Base):
 
 class Grievance(Base):
     __tablename__ = "grievances"
+    __mapper_args__ = {"eager_defaults": True}
+    report_info = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated for idempotency
@@ -623,6 +627,8 @@ class Grievance(Base):
 
 class ImageryRun(Base):
     __tablename__ = "imagery_runs"
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=True, index=True)
+    import_receipt = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     run_key = Column(String(64), unique=True, nullable=False, index=True)  # Idempotency key
     period_start = Column(DateTime(timezone=True), nullable=False)
