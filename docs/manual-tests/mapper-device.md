@@ -1,6 +1,25 @@
 # Android mapper checks
 
-Use the disposable stack and an Expo Android development build from the client branch. On a physical device, enroll using an address the device can reach. A loopback address points back to the device. Use the configured tunnel or a host address with a matching listener.
+## Windows USB setup
+
+1. Complete the Android Studio installer and its SDK setup. Install Android SDK Platform 36 and Android SDK Platform-Tools in SDK Manager. Use a Java 17 JDK.
+2. On the phone, enable Developer options and USB debugging. Connect with a USB data cable and approve this computer on the unlocked phone.
+3. From the client worktree, use PowerShell to set your installed SDK and JDK paths. The examples below use the default SDK location and the installed Microsoft JDK on this host.
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-17.0.21.103-hotspot'
+$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+$env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+adb devices
+adb reverse tcp:18080 tcp:18080
+$env:DOORSTEP_LOCAL_ANDROID = '1'
+Set-Location apps/mobile
+npm.cmd run android -- --device
+```
+
+Build once with the local Android setting enabled. Use `http://127.0.0.1:18080` as the server address in Doorstep. USB reverse forwarding reaches the disposable console proxy from the phone. Reapply the forward after reconnecting if it drops. A public deployment should use its HTTPS address.
+
+## Mapper acceptance
 
 1. Sign in with the disposable mapper and sync its assigned zone. The fixture buildings should appear. Leave the account signed in for the offline checks.
 2. Enable airplane mode. Capture a building, add a GPS entrance, select it for a unit, and attach a camera photo. Capture fixtures inside the downloaded zone or use a controlled device location.

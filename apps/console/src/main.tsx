@@ -10,6 +10,8 @@ import { ResponderPage } from './ResponderPage';
 import { LocationSharePage } from './LocationSharePage';
 import { PublicReportPage } from './PublicReportPage';
 import { FeedbackReview } from './FeedbackReview';
+import { RegistryReview } from './RegistryReview';
+import { AdminTools } from './AdminTools';
 import './styles.css';
 
 const origin = import.meta.env.DEV ? 'http://localhost:4010' : window.location.origin;
@@ -25,14 +27,14 @@ function Console() {
   const [reviewRevision, setReviewRevision] = useState(0);
   const [graphRevision, setGraphRevision] = useState(0);
   const [feedbackRevision, setFeedbackRevision] = useState(0);
-  const [panel, setPanel] = useState<'review' | 'graph' | 'feedback'>('review');
+  const [panel, setPanel] = useState<'review' | 'graph' | 'feedback' | 'registry' | 'admin'>('review');
 
   useEffect(() => {
     if (!token || !account || account.role === 'mapper') return;
     return subscribeToEvents(origin, token, event => {
       if (event.type.startsWith('graph.')) setGraphRevision(value => value + 1);
       if (event.type.startsWith('grievance.') || event.type.startsWith('task.')) setFeedbackRevision(value => value + 1);
-      if (event.type.startsWith('review.')) setReviewRevision(value => value + 1);
+      if (event.type.startsWith('review.') || event.type.startsWith('edit_review.')) setReviewRevision(value => value + 1);
       if ((event.type.startsWith('incident.') || event.type === 'system.public_address_changed')) setDispatchRevision(value => value + 1);
     }, state => {
       setConnection(state);
@@ -88,10 +90,14 @@ function Console() {
                 <button aria-pressed={panel === 'review'} onClick={() => setPanel('review')}>Review captures</button>
                 <button aria-pressed={panel === 'graph'} onClick={() => setPanel('graph')}>Walking graph</button>
                 <button aria-pressed={panel === 'feedback'} onClick={() => setPanel('feedback')}>Field feedback</button>
+                <button aria-pressed={panel === 'registry'} onClick={() => setPanel('registry')}>Registry</button>
+                {account.role === 'admin' && <button aria-pressed={panel === 'admin'} onClick={() => setPanel('admin')}>Administration</button>}
               </nav>
               {panel === 'review' ? <Review origin={origin} token={token} revision={reviewRevision} /> :
                 panel === 'graph' ? <GraphReview origin={origin} token={token} revision={graphRevision} /> :
-                  <FeedbackReview origin={origin} token={token} revision={feedbackRevision} />}
+                  panel === 'registry' ? <RegistryReview origin={origin} token={token} revision={reviewRevision} /> :
+                    panel === 'admin' && account.role === 'admin' ? <AdminTools origin={origin} token={token} /> :
+                      <FeedbackReview origin={origin} token={token} revision={feedbackRevision} />}
             </>}
         </>
       ) : (

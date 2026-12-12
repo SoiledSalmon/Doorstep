@@ -2870,6 +2870,7 @@ components:
           description: Candidates, pending and confirmed structures with entrances and units. Retired ones are listed by code only.
           items: { $ref: "#/components/schemas/StructureDetail" }
         retiredCodes: { type: array, items: { $ref: "#/components/schemas/RetiredCode" } }
+        serviceRecords: { type: array, items: { $ref: "#/components/schemas/ServiceRecord" } }
         tasks: { type: array, items: { $ref: "#/components/schemas/VerificationTask" } }
         cursor: { type: string, description: "Pass to GET /sync/pull next" }
         generatedAt: { type: string, format: date-time }

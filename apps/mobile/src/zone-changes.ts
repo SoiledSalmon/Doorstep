@@ -12,6 +12,8 @@ function upsert<T extends { id: string }>(items: T[], id: string, value?: T): T[
 
 export function applyZoneChanges(snapshot: ZonePackage, page: Change[], cursor: string): ZonePackage {
   let { structures, accessPoints, tasks, zone } = snapshot;
+  let serviceRecords = snapshot.serviceRecords ?? [];
+  let retiredCodes = snapshot.retiredCodes ?? [];
   for (const change of page) {
     const data = change.action === 'archive' ? undefined : change.data;
     const id = change.entityId;
@@ -20,6 +22,7 @@ export function applyZoneChanges(snapshot: ZonePackage, page: Change[], cursor: 
         const record = data as components['schemas']['Structure'] | undefined;
         if (record && record.zoneId !== zone.id) break;
         const prior = structures.find(item => item.id === id);
+        if (!record) serviceRecords = serviceRecords.filter(item => item.structureId !== id);
         structures = upsert(structures, id, record && {
           ...record, entrances: prior?.entrances ?? [], units: prior?.units ?? [], photoIds: prior?.photoIds ?? [],
         });
@@ -56,10 +59,23 @@ export function applyZoneChanges(snapshot: ZonePackage, page: Change[], cursor: 
         if (!task || task.zoneId === zone.id) tasks = upsert(tasks, id, task);
         break;
       }
+      case 'service_record': {
+        const service = data as components['schemas']['ServiceRecord'] | undefined;
+        if (!service || structures.some(item => item.id === service.structureId)) {
+          serviceRecords = upsert(serviceRecords, id, service?.status === 'active' ? service : undefined);
+        }
+        break;
+      }
+      case 'retired_code': {
+        const retired = data as components['schemas']['RetiredCode'] | undefined;
+        retiredCodes = retiredCodes.filter(item => item.code !== id);
+        if (retired) retiredCodes.push(retired);
+        break;
+      }
       case 'zone':
         if (data && id === zone.id) zone = data as components['schemas']['Zone'];
         break;
     }
   }
-  return { ...snapshot, structures, tasks, accessPoints, zone, cursor };
+  return { ...snapshot, structures, tasks, accessPoints, serviceRecords, retiredCodes, zone, cursor };
 }

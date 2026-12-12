@@ -1931,6 +1931,7 @@ export interface components {
             /** @description Candidates, pending and confirmed structures with entrances and units. Retired ones are listed by code only. */
             structures: components["schemas"]["StructureDetail"][];
             retiredCodes?: components["schemas"]["RetiredCode"][];
+            serviceRecords?: components["schemas"]["ServiceRecord"][];
             tasks: components["schemas"]["VerificationTask"][];
             /** @description Pass to GET /sync/pull next */
             cursor: string;

@@ -54,3 +54,10 @@ button:disabled { opacity: .55; }
 textarea { min-height: 4rem; font: inherit; }
 
 .dispatch-escalated { border-inline-start: .3rem solid #9c3e1e; padding-inline-start: .7rem; }
+
+@media print {
+  body:has(.unit-code-card) * { visibility: hidden; }
+  body .unit-code-card, body .unit-code-card * { visibility: visible; }
+  body .unit-code-card { position: absolute; inset: 1rem; }
+  body .unit-code-card button { display: none; }
+}

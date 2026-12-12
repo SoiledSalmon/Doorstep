@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { MapperRegistryDetails } from './MapperRegistryDetails';
 import { ConsentCapture } from './ConsentCapture';
 import { storeConsent } from './consent-queue';
 import { queueBuildingPhoto } from './mapper-photos';
@@ -303,6 +304,16 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
           </View>)}
           <Button title="Save unit" disabled={busy || !unitNumber} onPress={() => void run(captureUnit)} />
         </>}
+        {snapshot.structures.filter(building => building.id === selected).map(building =>
+          <MapperRegistryDetails key={building.id + ':' + building.version} structure={building} busy={busy}
+            services={(snapshot.serviceRecords ?? []).filter(row => row.structureId === building.id)}
+            onQueue={operation => run(async () => {
+              if (operation.type === 'structure.update' && 'fields' in operation.payload &&
+                  !Object.keys(operation.payload.fields).length) return;
+              await enqueueOperation(db, deviceId, operation);
+              onSaved();
+              setStatus('Registry edit queued. Sync to send it.');
+            })} />)}
         {consentUnit && <ConsentCapture key={consentUnit} unitId={consentUnit} onClose={() => setConsentUnit(undefined)}
           onSave={async body => {
             await storeConsent(db, deviceId, randomUUID(), body);
