@@ -4,7 +4,7 @@ import { createDoorstepClient } from '../packages/shared/src/api.ts';
 import { fixtureJpeg } from './smoke-fixture-jpeg.mts';
 import type { components } from '../packages/shared/src/api-types.ts';
 
-const api = createDoorstepClient('http://127.0.0.1:18080');
+const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080');
 const key = () => ({ 'Idempotency-Key': randomUUID() });
 const signIn = async (username: string) => {
   const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });

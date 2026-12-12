@@ -2,7 +2,7 @@
 
 Two developers share this repo, split by language (see [the work split](docs/specs/work-split.md)):
 **Person A** owns the TypeScript clients, **Person B** owns the Python services and data. Read the
-[README](README.md) and [the design](docs/specs/design.md) first.
+[README](README.md), [the design](docs/specs/design.md) and [the handoff](docs/handoff.md) first.
 
 ## Rules that must never break
 
@@ -23,7 +23,7 @@ These come from the design. Changing any of them needs team approval first.
 - **Never commit to `main` directly.** Branch, open a PR, get the other person's review, merge, delete the branch.
 - **Branch names:** `a/<workstream>-<topic>`, `b/<workstream>-<topic>`, or `docs/<topic>` for docs-only
   changes. Examples: `a/A3-sync-engine`, `b/B2-sync-push`.
-- **Small PRs**, one task from your plan each, with its acceptance check passing. Tick the task in your plan
+- **Small PRs**, one task from your plan each, with its acceptance check passing. Update the current status or acceptance evidence in the handoff
   in the same PR.
 - **Cross-review is required** for anything touching `api/`, `fixtures/`, `docs/specs/` or `CONTRIBUTING.md`.
 - Delete merged branches (GitHub does it on merge if "Automatically delete head branches" is on).
@@ -49,7 +49,7 @@ These come from the design. Changing any of them needs team approval first.
 - Seed data uses the made-up personas in `fixtures/seed/vault.json`. Never real people, real phone numbers or
   real photos of people.
 - Personal data may appear only inside `services/vault` and `fixtures/seed/vault.json`.
-- Secrets live in `.env`, which is git-ignored. Person B adds `.env.example` (every variable, no values) in B1.
+- Secrets live in `.env`, which is git-ignored. Update `.env.example` when a setting changes and use placeholders for secrets.
 
 ## Line endings
 

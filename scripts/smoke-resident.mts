@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createDoorstepClient } from '../packages/shared/src/api.ts';
 import type { components } from '../packages/shared/src/api-types.ts';
 
-const api = createDoorstepClient('http://127.0.0.1:18000');
+const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18000');
 const login = async (username: string) => {
   const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });
   assert.ok(data);
@@ -102,7 +102,11 @@ if (inbox.data.nextCursor) {
 
 const ticket = (await api.POST('/live/tickets', { headers: dispatcher })).data?.ticket;
 assert.ok(ticket);
-const ws = new WebSocket('ws://127.0.0.1:18080/api/v1/live?ticket=' + encodeURIComponent(ticket) + '&cursor=' + cursor);
+const liveUrl = new URL('/api/v1/live', process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080');
+liveUrl.protocol = liveUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+liveUrl.searchParams.set('ticket', ticket);
+liveUrl.searchParams.set('cursor', String(cursor));
+const ws = new WebSocket(liveUrl);
 try {
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Missing live event replay')), 5000);

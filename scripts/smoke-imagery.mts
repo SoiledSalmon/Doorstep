@@ -6,7 +6,7 @@ import type { components } from '../packages/shared/src/api-types.ts';
 type Run = components['schemas']['ImageryRunInput'];
 const password = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
 assert.ok(password, 'Use the disposable stack administrator password.');
-const api = createDoorstepClient('http://127.0.0.1:18080');
+const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080');
 const admin = (await api.POST('/auth/login', { body: { username: 'admin', password } })).data;
 const mapper = (await api.POST('/auth/login', { body: { username: 'mapper-1', password: 'changeme' } })).data;
 assert.ok(admin && mapper);

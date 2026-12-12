@@ -31,7 +31,7 @@ unless marked *manual*. Tests are named after edge-case IDs (`test_SY03_...`).
 | B1.6 | `scripts/backup`: dated archive of both DB dumps + photo volume | `test_RT06_backup_contains_both_dbs_and_photos` |
 | B1.7 | `GET /health` with per-component status; API stays up with DB or vault down | `test_RT05_health_degraded_when_vault_down` |
 | B1.8 | Request cap: bounded concurrency returning `503 SERVER_BUSY` with `Retry-After` | `test_RT03_overload_returns_server_busy` |
-| B1.9 | Add run/test/reset commands to `README.md` and `CLAUDE.md` | Commands work from a fresh clone |
+| B1.9 | Document run, test and reset commands in the [development guide](../development.md) | Commands work from a fresh clone |
 
 ## B2 Core API base
 

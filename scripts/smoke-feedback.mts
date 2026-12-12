@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createDoorstepClient } from '../packages/shared/src/api.ts';
 import { fixtureJpeg } from './smoke-fixture-jpeg.mts';
 
-const api = createDoorstepClient('http://127.0.0.1:18080');
+const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080');
 const intent = () => ({ 'Idempotency-Key': randomUUID() });
 const signin = async (username: string) => {
   const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });

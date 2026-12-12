@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createDoorstepClient } from '../packages/shared/src/api.ts';
 import type { components } from '../packages/shared/src/api-types.ts';
 
-const api = createDoorstepClient('http://127.0.0.1:18000');
+const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18000');
 const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
 assert.ok(adminPassword, 'Set the disposable stack administrator password for this smoke.');
 const admin = (await api.POST('/auth/login', { body: { username: 'admin', password: adminPassword } })).data;

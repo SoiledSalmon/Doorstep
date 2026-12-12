@@ -10,7 +10,7 @@ import type { components } from '../packages/shared/src/api-types.ts';
 import { queueSchema } from '../apps/mobile/src/storage/schema.ts';
 
 type Operation = components['schemas']['SyncOperation'];
-const api = createDoorstepClient('http://127.0.0.1:18000');
+const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18000');
 const login = await api.POST('/auth/login', {
   body: { username: 'mapper-1', password: 'changeme' },
 });

@@ -1,15 +1,5 @@
-# services/vault: Doorstep consent vault
+# Doorstep consent vault
 
-The only place personal data lives. Owner: **Person B**. Status: **not started** (plan task B8).
+[FastAPI entry point](app/main.py) implements the [internal vault contract](../../api/vault.yaml). The core API uses a service token over the internal Compose network. The vault uses its own PostgreSQL instance and credentials. It identifies the unit by opaque ID and stores synthetic occupant identities, consent by scope and disclosure audit.
 
-- **Holds:** made-up persona identities (name, phone, access notes), consent records per scope
-  (*name*, *phone*, *notes* to dispatch), and an audit of every disclosure check.
-- **Never holds:** locations or geometry. It knows units only by opaque ID.
-- **Implements:** [`api/vault.yaml`](../../api/vault.yaml). Only the core API calls it, with a service token,
-  on an internal Docker network; it is never exposed through the tunnel.
-- **Stack:** FastAPI (Python), its own PostgreSQL instance with its own credentials.
-- **Behaviour that matters:** no consent means no occupant context (the default); every disclosure check is
-  audited, including ones that grant nothing; withdrawal takes effect on the next view; if the vault is down,
-  dispatch continues without occupant context.
-- **Edge cases owned:** PV-01–08.
-- **Plan:** [docs/plans/person-b-services.md](../../docs/plans/person-b-services.md), section B8.
+Dispatch disclosures require current consent. Withdrawal changes subsequent reads, and the core API continues dispatch with empty occupant context during a vault outage. Use the [development guide](../../docs/development.md) to seed synthetic data and the [handoff](../../docs/handoff.md) for current acceptance evidence.

@@ -4,10 +4,10 @@
 
 1. Complete the Android Studio installer and its SDK setup. Install Android SDK Platform 36 and Android SDK Platform-Tools in SDK Manager. Use a Java 17 JDK.
 2. On the phone, enable Developer options and USB debugging. Connect with a USB data cable and approve this computer on the unlocked phone.
-3. From the client worktree, use PowerShell to set your installed SDK and JDK paths. The examples below use the default SDK location and the installed Microsoft JDK on this host.
+3. From the repository root, use PowerShell to set your installed SDK and JDK paths. Adjust the example JDK path to match the Java 17 installation.
 
 ```powershell
-$env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-17.0.21.103-hotspot'
+$env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-17.0.x-hotspot'
 $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 adb devices
