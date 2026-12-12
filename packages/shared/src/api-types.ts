@@ -2274,7 +2274,17 @@ export interface components {
             /** @enum {string} */
             action: "upsert" | "archive";
             /** @description Full current entity for upsert; absent for archive */
-            data?: components["schemas"]["Zone"] | components["schemas"]["AccessPoint"] | components["schemas"]["Structure"] | components["schemas"]["Entrance"] | components["schemas"]["Unit"] | components["schemas"]["ServiceRecord"] | components["schemas"]["VerificationTask"] | components["schemas"]["RetiredCode"];
+            data?: components["schemas"]["Zone"] | components["schemas"]["AccessPoint"] | components["schemas"]["Structure"] | components["schemas"]["Entrance"] | components["schemas"]["Unit"] | components["schemas"]["ServiceRecord"] | components["schemas"]["VerificationTask"] | components["schemas"]["RetiredCode"] | components["schemas"]["SyncPhoto"];
+        };
+        SyncPhoto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            structureId: string;
+            sha256: string;
+            sizeBytes: number;
+            /** Format: date-time */
+            uploadedAt: string | null;
         };
         SyncPullResponse: {
             changes: components["schemas"]["SyncChange"][];

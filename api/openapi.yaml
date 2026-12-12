@@ -3232,6 +3232,17 @@ components:
             - $ref: "#/components/schemas/ServiceRecord"
             - $ref: "#/components/schemas/VerificationTask"
             - $ref: "#/components/schemas/RetiredCode"
+            - $ref: "#/components/schemas/SyncPhoto"
+
+    SyncPhoto:
+      type: object
+      required: [id, structureId, sha256, sizeBytes, uploadedAt]
+      properties:
+        id: { type: string, format: uuid }
+        structureId: { type: string, format: uuid }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        sizeBytes: { type: integer, minimum: 1 }
+        uploadedAt: { type: [string, "null"], format: date-time }
 
     SyncPullResponse:
       type: object

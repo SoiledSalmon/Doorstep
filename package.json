@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "mock": "node scripts/prepare-mock.mjs && prism mock build/mock-openapi.json --host 0.0.0.0 --port 4010",
     "test": "node --test packages/shared/test/*.test.mts",
-    "test:mock": "node scripts/prepare-mock.mjs && node scripts/smoke-mock.mjs"
+    "test:mock": "node scripts/prepare-mock.mjs && node scripts/smoke-mock.mjs",
+    "test:sync": "node scripts/smoke-sync.mts"
   },
   "devDependencies": {
     "@stoplight/prism-cli": "^5.15.0",
