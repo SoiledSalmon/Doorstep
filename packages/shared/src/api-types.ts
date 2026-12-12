@@ -306,6 +306,43 @@ export interface paths {
         patch: operations["updateZone"];
         trace?: never;
     };
+    "/zones/{zoneId}/bootstrap-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import zone-clipped Open Buildings v3 footprints as unverified candidates
+         * @description A zone and source ID identify a candidate. Reimporting preserves field decisions.
+         */
+        post: operations["importOpenBuildings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/zones/{zoneId}/bootstrap-outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count mapper outcomes for imported candidates and confirmed mapper captures */
+        get: operations["getBootstrapOutcomes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/zones/{zoneId}/access-points": {
         parameters: {
             query?: never;
@@ -3670,6 +3707,75 @@ export interface operations {
                 };
             };
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    importOpenBuildings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zoneId: components["parameters"]["ZoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    footprints: {
+                        sourceId: string;
+                        confidence: number;
+                        footprint: {
+                            /** @enum {string} */
+                            type: "Polygon" | "MultiPolygon";
+                            coordinates: unknown[];
+                        };
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Candidate IDs created and source IDs skipped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        createdIds: string[];
+                        existingSourceIds: string[];
+                        outsideSourceIds: string[];
+                    };
+                };
+            };
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getBootstrapOutcomes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zoneId: components["parameters"]["ZoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bootstrap outcome counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        confirmed: number;
+                        adjusted: number;
+                        rejected: number;
+                        pending: number;
+                        missed: number;
+                    };
+                };
+            };
         };
     };
     listAccessPoints: {

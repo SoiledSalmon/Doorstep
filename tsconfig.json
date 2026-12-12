@@ -17,6 +17,7 @@
     "apps/mobile/index.ts",
     "scripts/smoke-sync.mts",
     "scripts/smoke-review.mts",
-    "scripts/smoke-route.mts"
+    "scripts/smoke-route.mts",
+    "scripts/smoke-bootstrap.mts"
   ]
 }
