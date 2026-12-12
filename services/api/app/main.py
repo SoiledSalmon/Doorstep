@@ -275,6 +275,7 @@ from app.walk_route import router as walk_route_router
 from app.tasks import router as tasks_router
 from app.grievances import router as grievances_router
 from app.incidents import router as incidents_router
+from app.residents import router as residents_router
 from app.consent import router as consent_router
 from app.public import router as public_router
 from app.live import router as live_router
@@ -295,6 +296,7 @@ api_router.include_router(walk_route_router)
 api_router.include_router(tasks_router)
 api_router.include_router(grievances_router)
 api_router.include_router(incidents_router)
+api_router.include_router(residents_router)
 api_router.include_router(consent_router)
 api_router.include_router(public_router)
 api_router.include_router(live_router)

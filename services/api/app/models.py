@@ -145,6 +145,7 @@ class Device(Base):
     account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True)
     label = Column(String(120), nullable=False)
     kind = Column(SQLEnum(DeviceKind), nullable=False)
+    resident_auth_nonce = Column(UUID(as_uuid=True), nullable=True)
     revoked = Column(Boolean, nullable=False, default=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
@@ -431,6 +432,7 @@ class GraphVersion(Base):
 class Incident(Base):
     __tablename__ = "incidents"
     pinned_route = Column(JSONB, nullable=True)
+    resident_binding_id = Column(UUID(as_uuid=True), ForeignKey("resident_bindings.id", ondelete="SET NULL"), index=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated ID for idempotency
     status = Column(SQLEnum(IncidentStatus), nullable=False, default=IncidentStatus.incoming, index=True)
@@ -529,6 +531,7 @@ class ClaimCode(Base):
     code = Column(String(6), nullable=False, unique=True, index=True)  # 6 digits
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
+    redeem_intent = Column(UUID(as_uuid=True), nullable=True)
     used_by_device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -551,6 +554,22 @@ class ResidentBinding(Base):
     __table_args__ = (
         UniqueConstraint("device_id", "unit_id", name="uq_resident_binding_device_unit"),
     )
+
+
+class ResidentClaimLimit(Base):
+    __tablename__ = "resident_claim_limits"
+    scope = Column(String(64), primary_key=True)
+    window = Column(BigInteger, primary_key=True)
+    attempts = Column(Integer, nullable=False)
+
+
+class SosReceipt(Base):
+    __tablename__ = "sos_receipts"
+    binding_id = Column(UUID(as_uuid=True), ForeignKey("resident_bindings.id", ondelete="CASCADE"), primary_key=True)
+    intent = Column(UUID(as_uuid=True), primary_key=True)
+    incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False)
+    request_hash = Column(String(64), nullable=False)
+    already_open = Column(Boolean, nullable=False)
 
 
 class Task(Base):

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Header
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+from sqlalchemy import case, select, func, or_
 from pydantic import BaseModel, Field
 from typing import Optional, List
 import uuid
@@ -45,11 +45,6 @@ class IncidentResponse(BaseModel):
     closedAt: Optional[str]
     publicAddressAtCreation: Optional[str]
     createdAt: str
-
-
-class IncidentListResponse(BaseModel):
-    data: List[IncidentResponse]
-    nextCursor: Optional[str] = None
 
 
 class IncidentCreateRequest(BaseModel):
@@ -208,65 +203,82 @@ async def create_incident(
     )
 
 
-@router.get("", response_model=IncidentListResponse)
+DISPLAY_STATUS = {
+    IncidentStatus.incoming: "new", IncidentStatus.acknowledged: "claimed",
+    IncidentStatus.assigned: "assigned", IncidentStatus.en_route: "assigned",
+    IncidentStatus.reached: "reached", IncidentStatus.couldnt_find: "failed",
+    IncidentStatus.cancelled: "cancelled", IncidentStatus.closed: "closed",
+}
+
+
+def incident_summary(incident, unit, structure, now):
+    lock = None
+    if incident.locked_by and incident.lock_expires_at and incident.lock_expires_at > now:
+        lock = {"holder": {"kind": "account", "id": incident.locked_by},
+                "acquiredAt": incident.locked_at, "expiresAt": incident.lock_expires_at}
+    flags = []
+    if incident.source == "sos" and not incident.sos_gps_available:
+        flags.append("position_unavailable")
+    if structure and structure.status.value == "retired":
+        flags.append("registered_location_retired")
+    status = DISPLAY_STATUS[incident.status]
+    if status in {"new", "claimed"} and incident.pinned_route:
+        status = "located"
+    source = "call" if incident.source == "manual_call" else incident.source
+    return {"id": incident.id, "source": source if source in {"call", "sos"} else "manual",
+            "status": status, "flags": flags, "createdAt": incident.created_at,
+            "acknowledged": incident.acknowledged_at is not None, "acknowledgedAt": incident.acknowledged_at,
+            "code": structure.code if structure else None, "unitNumber": unit.number if unit else None, "lock": lock}
+
+
+@router.get("")
 async def list_incidents(
-    status: Optional[str] = Query(None),
-    cursor: Optional[str] = Query(None),
-    limit: int = Query(50, le=200),
-    db: AsyncSession = Depends(get_registry_db),
+    status: str | None = None, unacknowledged: bool | None = None, cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=200), db: AsyncSession = Depends(get_registry_db),
     account: Account = Depends(require_dispatcher),
 ):
-    """List incidents (dispatcher sees all)."""
-    query = select(Incident).order_by(Incident.created_at.desc())
-
+    priority = case((
+        (Incident.source == "sos") & Incident.acknowledged_at.is_(None)
+        & (Incident.status == IncidentStatus.incoming), 0
+    ), else_=1)
+    query = (select(Incident, Unit, Structure, priority).outerjoin(Unit, Incident.unit_id == Unit.id)
+             .outerjoin(Structure, Unit.structure_id == Structure.id))
     if status:
-        query = query.where(Incident.status == IncidentStatus(status))
+        requested = set(status.split(","))
+        canonical = set(DISPLAY_STATUS.values()) | {"located"}
+        if not requested <= canonical:
+            return error_response("VALIDATION_ERROR", status_code=422)
+        db_statuses = [value for value, name in DISPLAY_STATUS.items() if name in requested]
+        route_present = func.coalesce(func.jsonb_typeof(Incident.pinned_route) == "object", False)
+        query = query.where(or_(
+            Incident.status.in_([value for value in db_statuses if value not in
+                                 (IncidentStatus.incoming, IncidentStatus.acknowledged)]),
+            Incident.status.in_([value for value in db_statuses if value in
+                                 (IncidentStatus.incoming, IncidentStatus.acknowledged)]) & ~route_present,
+            Incident.status.in_([IncidentStatus.incoming, IncidentStatus.acknowledged])
+            & route_present if "located" in requested else False,
+        ))
+    if unacknowledged is not None:
+        query = query.where(Incident.acknowledged_at.is_(None) if unacknowledged else Incident.acknowledged_at.is_not(None))
     if cursor:
-        query = query.where(Incident.id < uuid.UUID(cursor))
-
-    query = query.limit(limit + 1)
-    result = await db.execute(query)
-    incidents = result.scalars().all()
-
-    has_more = len(incidents) > limit
-    if has_more:
-        incidents = incidents[:limit]
-        next_cursor = str(incidents[-1].id)
-    else:
-        next_cursor = None
-
-    return IncidentListResponse(
-        data=[
-            IncidentResponse(
-                id=str(i.id),
-                clientId=str(i.client_id),
-                status=i.status.value,
-                unitId=str(i.unit_id) if i.unit_id else None,
-                source=i.source,
-                sosDevicePosition=i.sos_device_position,
-                sosGpsAvailable=i.sos_gps_available,
-                locationMethod=i.location_method,
-                lockedBy=str(i.locked_by) if i.locked_by else None,
-                lockedAt=i.locked_at.isoformat() if i.locked_at else None,
-                assignedResponderDeviceId=str(i.assigned_responder_device_id) if i.assigned_responder_device_id else None,
-                acknowledgedAt=i.acknowledged_at.isoformat() if i.acknowledged_at else None,
-                escalatedAt=i.escalated_at.isoformat() if i.escalated_at else None,
-                reachedAt=i.reached_at.isoformat() if i.reached_at else None,
-                reachedPosition=i.reached_position,
-                reachedNote=i.reached_note,
-                couldntFindAt=i.couldnt_find_at.isoformat() if i.couldnt_find_at else None,
-                couldntFindPosition=i.couldnt_find_position,
-                couldntFindNote=i.couldnt_find_note,
-                cancelledAt=i.cancelled_at.isoformat() if i.cancelled_at else None,
-                cancelledReason=i.cancelled_reason,
-                closedAt=i.closed_at.isoformat() if i.closed_at else None,
-                publicAddressAtCreation=i.public_address_at_creation,
-                createdAt=i.created_at.isoformat(),
-            )
-            for i in incidents
-        ],
-        nextCursor=next_cursor,
-    )
+        try:
+            rank, at, key = cursor.split("|")
+            rank, at, key = int(rank), datetime.fromisoformat(at), uuid.UUID(key)
+            if rank not in {0, 1} or at.tzinfo is None:
+                raise ValueError
+        except ValueError:
+            return error_response("CURSOR_INVALID", status_code=422)
+        query = query.where(or_(priority > rank, (priority == rank) & or_(
+            Incident.created_at < at, (Incident.created_at == at) & (Incident.id < key)
+        )))
+    rows = (await db.execute(query.order_by(priority, Incident.created_at.desc(), Incident.id.desc()).limit(limit + 1))).all()
+    next_cursor = None
+    if len(rows) > limit:
+        last, _, _, rank = rows[limit - 1]
+        next_cursor = f"{rank}|{last.created_at.isoformat()}|{last.id}"
+    now = datetime.now(timezone.utc)
+    return {"data": [incident_summary(item, unit, structure, now) for item, unit, structure, _ in rows[:limit]],
+            "nextCursor": next_cursor}
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)

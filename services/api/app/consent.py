@@ -10,7 +10,8 @@ from app.database import get_registry_db
 from app.security import require_dispatcher, require_mapper
 from app.devices import verify_device_not_revoked
 from app.errors import error_response
-from app.models import Account, Device, Incident, Unit
+from app.models import Account, Device, Incident, Structure, Unit
+from app.zone_scope import assigned_zones
 from app.config import settings
 import httpx
 
@@ -36,6 +37,14 @@ async def call_vault(
         return resp.json()
 
 
+async def require_unit_scope(db, account, unit_id):
+    zone_id = await db.scalar(select(Structure.zone_id).join(Unit).where(Unit.id == unit_id))
+    if zone_id is None:
+        raise HTTPException(status_code=404)
+    if zone_id not in await assigned_zones(db, account.id):
+        raise HTTPException(status_code=403, detail="ZONE_NOT_ASSIGNED")
+
+
 @router.get("/units/{unit_id}/consents")
 async def list_unit_consents(
     unit_id: uuid.UUID,
@@ -43,6 +52,7 @@ async def list_unit_consents(
     account: Account = Depends(require_mapper),
 ):
     """List consent scopes for a unit (never returns identity values - PV-05)."""
+    await require_unit_scope(db, account, unit_id)
     try:
         return await call_vault(f"/v1/units/{unit_id}/consents")
     except httpx.HTTPError:
@@ -81,8 +91,7 @@ async def capture_consent(
 ):
     if device.account_id != account.id or device.kind.value != "mapper":
         raise HTTPException(status_code=403)
-    if not await db.get(Unit, request.unitId):
-        raise HTTPException(status_code=404)
+    await require_unit_scope(db, account, request.unitId)
     data = request.model_dump(mode="json", exclude_none=True)
     data["unitRef"] = data.pop("unitId")
     data["capturedBy"] = str(account.id)
@@ -149,8 +158,7 @@ async def withdraw_consent(
     db: AsyncSession = Depends(get_registry_db),
     account: Account = Depends(require_mapper),
 ):
-    if not await db.get(Unit, unit_id):
-        raise HTTPException(status_code=404)
+    await require_unit_scope(db, account, unit_id)
     data = request.model_dump(mode="json", exclude_none=True)
     data["unitRef"] = str(unit_id)
     data["requestedBy"] = {"kind": account.role.value, "id": str(account.id)}

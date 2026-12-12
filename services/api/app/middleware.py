@@ -30,6 +30,10 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         if path.startswith("/zones/") and path.endswith("/bootstrap-imports"):
             return await call_next(request)
+        if path in {"/residents/claims", "/sos"} or path.startswith("/residents/me/"):
+            return await call_next(request)
+        if path.startswith("/units/") and path.endswith("/claim-codes"):
+            return await call_next(request)
         if path.startswith("/accounts/") and request.method in {"PATCH", "PUT"}:
             return await call_next(request)
         if path.startswith("/units/") and path.endswith("/consents/withdrawals"):

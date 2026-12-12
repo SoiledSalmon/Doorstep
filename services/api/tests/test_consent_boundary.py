@@ -17,7 +17,8 @@ class ConsentBoundaryTest(TestCase):
         self.account = SimpleNamespace(id=uuid4())
         self.device = SimpleNamespace(account_id=self.account.id, kind=SimpleNamespace(value="mapper"))
         self.db = Mock()
-        self.db.get = AsyncMock(return_value=object())
+        self.zone_id = uuid4()
+        self.db.scalar = AsyncMock(return_value=self.zone_id)
         app.dependency_overrides.update({
             get_registry_db: lambda: self.db,
             require_mapper: lambda: self.account,
@@ -52,7 +53,8 @@ class ConsentBoundaryTest(TestCase):
         }
         headers = {"Idempotency-Key": "fixture-intent", "X-Device-Id": str(uuid4())}
         consent_id = str(uuid4())
-        with patch("app.consent.call_vault", new_callable=AsyncMock) as vault:
+        with patch("app.consent.assigned_zones", return_value=[self.zone_id]), \
+             patch("app.consent.call_vault", new_callable=AsyncMock) as vault:
             vault.side_effect = [httpx.ConnectError("fixture outage"), {"consentIds": [consent_id]}]
             failed = self.client.post("/api/v1/consents", json=payload, headers=headers)
             saved = self.client.post("/api/v1/consents", json=payload, headers=headers)
@@ -63,3 +65,10 @@ class ConsentBoundaryTest(TestCase):
         self.assertEqual(vault.await_args_list[0], vault.await_args_list[1])
         self.db.add.assert_not_called()
         self.db.commit.assert_not_called()
+
+    def test_unassigned_mapper_does_not_contact_vault(self):
+        with patch("app.consent.assigned_zones", return_value=[]), \
+             patch("app.consent.call_vault", new_callable=AsyncMock) as vault:
+            response = self.client.get(f"/api/v1/units/{uuid4()}/consents")
+        self.assertEqual(response.status_code, 403)
+        vault.assert_not_awaited()
