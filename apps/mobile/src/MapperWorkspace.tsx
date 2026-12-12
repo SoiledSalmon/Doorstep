@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { ConsentCapture } from './ConsentCapture';
+import { storeConsent } from './consent-queue';
 import { queueBuildingPhoto } from './mapper-photos';
 import * as Location from 'expo-location';
 import { randomUUID } from 'expo-crypto';
@@ -42,6 +44,7 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
   const [status, setStatus] = useState('');
   const [queuedCandidates, setQueuedCandidates] = useState<string[]>([]);
   const [taskId, selectTask] = useState<string>();
+  const [consentUnit, setConsentUnit] = useState<string>();
   const [taskNote, setTaskNote] = useState('');
   const [queuedTasks, setQueuedTasks] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -220,7 +223,7 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
     const result = await syncMapper(createDoorstepClient(origin), db, session.accessToken, deviceId, snapshot.zone.id);
     setSnapshot(result.zone);
     await reloadPending();
-    setStatus(result.deferred ? 'Some records are still queued. Retry sync.' : result.flagged
+    setStatus(result.pendingConsents ? 'Consent is still queued. Retry when the vault is available.' : (result.pendingPhotos || result.deferred) ? 'Some records are still queued. Retry sync.' : result.flagged
       ? `${result.flagged} records need attention. Changes from the server are current.` : 'Queue and zone are current.');
     onSaved();
   }
@@ -294,10 +297,19 @@ export function MapperWorkspace({ origin, deviceId, online, onSaved }: {
               title={entrance.label + (unitEntrance === entrance.id ? ' (selected)' : '')}
               onPress={() => setUnitEntrance(entrance.id)} />
           )}
-          {registered?.units.filter(unit => unit.status === 'active').map(unit => <Button key={unit.id}
-            title={'Issue a claim for unit ' + unit.number} disabled={busy} onPress={() => void run(() => showClaim(unit.id))} />)}
+          {registered?.units.filter(unit => unit.status === 'active').map(unit => <View key={unit.id}>
+            <Button title={'Issue a claim for unit ' + unit.number} disabled={busy} onPress={() => void run(() => showClaim(unit.id))} />
+            <Button title={'Record consent for unit ' + unit.number} disabled={busy} onPress={() => setConsentUnit(unit.id)} />
+          </View>)}
           <Button title="Save unit" disabled={busy || !unitNumber} onPress={() => void run(captureUnit)} />
         </>}
+        {consentUnit && <ConsentCapture key={consentUnit} unitId={consentUnit} onClose={() => setConsentUnit(undefined)}
+          onSave={async body => {
+            await storeConsent(db, deviceId, randomUUID(), body);
+            setConsentUnit(undefined);
+            onSaved();
+            setStatus('Consent saved for the vault. Sync to send it.');
+          }} />}
         <Button title="Add building photo" disabled={busy || !selected || photoOpen} onPress={() => void run(openPhoto)} />
         {photoOpen && <>
           <Text>Photograph the exterior. Keep people, vehicle plates, and private interiors out of the frame.</Text>

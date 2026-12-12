@@ -10,7 +10,7 @@ type Body = components['schemas']['ResponderOutcomeInput'];
 type Pending = { key: string; body: Body; jpg?: string };
 type Fix = components['schemas']['Fix'];
 
-async function evidence(file: File) {
+export async function prepareEvidencePhoto(file: File) {
   const image = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
   const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
@@ -74,6 +74,26 @@ export function ResponderPage({ origin, token }: { origin: string; token: string
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [origin, token]);
 
+  useEffect(() => {
+    if (!view?.expiresAt) return;
+    const expires = Date.parse(view.expiresAt);
+    if (!Number.isFinite(expires)) return;
+    function checkExpiry() {
+      if (Date.now() < expires) return;
+      setView(undefined);
+      setMessage(messageForError('LINK_EXPIRED'));
+    }
+    checkExpiry();
+    const timeout = window.setTimeout(checkExpiry, Math.max(0, expires - Date.now()));
+    window.addEventListener('focus', checkExpiry);
+    document.addEventListener('visibilitychange', checkExpiry);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener('focus', checkExpiry);
+      document.removeEventListener('visibilitychange', checkExpiry);
+    };
+  }, [view?.expiresAt]);
+
   async function send(intent: Pending) {
     setBusy(true);
     try {
@@ -127,7 +147,7 @@ export function ResponderPage({ origin, token }: { origin: string; token: string
     if (file instanceof File && file.size) {
       setBusy(true);
       try {
-        const photo = await evidence(file);
+        const photo = await prepareEvidencePhoto(file);
         intent.body.photos = [photo.declaration];
         intent.jpg = photo.jpg;
       } catch {

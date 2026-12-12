@@ -139,11 +139,15 @@ const occupant = () => api.GET('/incidents/{incidentId}/occupant-context', {
 const disclosed = await occupant();
 assert.match(disclosed.response.headers.get('Cache-Control') ?? '', /no-store/);
 assert.ok(disclosed.data?.occupants.some(item => item.name === fixtureName));
-const withdrawn = await api.POST('/units/{unitId}/consents/withdrawals', {
-  headers: mapper, params: { path: { unitId }, header: intent() },
-  body: { personaRef: scope.personaRef, deleteIdentity: true },
-});
+const consentList = await api.GET('/residents/me/consents', { headers: resident });
+assert.equal(consentList.response.status, 200, JSON.stringify(consentList.error));
+assert.ok(consentList.data?.some(item => item.personaRef === scope.personaRef && item.scope === 'name'));
+assert.ok(!JSON.stringify(consentList.data).includes(fixtureName));
+const withdrawal = { headers: resident, params: { header: intent() },
+  body: { personaRef: scope.personaRef, deleteIdentity: true } };
+const withdrawn = await api.POST('/residents/me/consents/withdrawals', withdrawal);
 assert.ok(withdrawn.data?.identityDeleted, JSON.stringify(withdrawn.error));
+assert.deepEqual((await api.POST('/residents/me/consents/withdrawals', withdrawal)).data, withdrawn.data);
 assert.ok(!(await occupant()).data?.occupants.some(item => item.name === fixtureName));
 
 assert.equal((await api.DELETE('/residents/me/bindings/{bindingId}', {

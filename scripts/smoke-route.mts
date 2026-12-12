@@ -60,6 +60,11 @@ for (let attempt = 0; attempt < 24; attempt++) {
 }
 assert.equal(draft?.status, 'draft', JSON.stringify(draft));
 assert.ok(draft!.fixesFilteredLowAccuracy! >= 1);
+const captured = await api.GET('/traces/{traceId}', { headers: reviewerHeaders, params: { path: { traceId } } });
+assert.equal(captured.data?.fixCount, fixes.length);
+assert.equal(captured.data?.lowAccuracyFixCount, 1);
+const unused = await api.GET('/traces', { headers: reviewerHeaders, params: { query: { zoneId, sinceVersionId: versionId } } });
+assert.ok(unused.data && !unused.data.data.some(item => item.id === traceId));
 const graphEdges = await api.GET('/graph/versions/{versionId}/edges', { headers: reviewerHeaders, params: graphParams });
 assert.ok(graphEdges.data?.features.length);
 const publish = await api.POST('/graph/versions/{versionId}/publish', {
@@ -73,7 +78,11 @@ const route = await api.POST('/routes', {
 assert.equal(route.data?.graphVersionId, versionId, JSON.stringify(route.error));
 assert.equal(route.data?.target.entranceId, entranceId);
 assert.ok(route.data && route.data.distanceM > 10 && route.data.distanceM < 40);
-assert.deepEqual(route.data.geometry.coordinates.at(-1), [pin.lon, pin.lat]);
+assert.deepEqual(route.data.target.endPoint.coordinates, [pin.lon, pin.lat]);
+const snappedEnd = route.data.geometry.coordinates.at(-1)!;
+const degreesToMetres = 111_000;
+assert.ok(Math.hypot((snappedEnd[0] - pin.lon) * Math.cos(pin.lat * Math.PI / 180),
+  snappedEnd[1] - pin.lat) * degreesToMetres <= 3);
 const copy = await api.POST('/graph/versions', {
   headers: reviewerHeaders, params: { header: intent() }, body: { zoneId, mode: 'copy', baseVersionId: versionId },
 });

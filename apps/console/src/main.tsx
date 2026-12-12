@@ -8,6 +8,8 @@ import { GraphReview } from './GraphReview';
 import { DispatchQueue } from './DispatchQueue';
 import { ResponderPage } from './ResponderPage';
 import { LocationSharePage } from './LocationSharePage';
+import { PublicReportPage } from './PublicReportPage';
+import { FeedbackReview } from './FeedbackReview';
 import './styles.css';
 
 const origin = import.meta.env.DEV ? 'http://localhost:4010' : window.location.origin;
@@ -22,12 +24,14 @@ function Console() {
   const [dispatchRevision, setDispatchRevision] = useState(0);
   const [reviewRevision, setReviewRevision] = useState(0);
   const [graphRevision, setGraphRevision] = useState(0);
-  const [panel, setPanel] = useState<'review' | 'graph'>('review');
+  const [feedbackRevision, setFeedbackRevision] = useState(0);
+  const [panel, setPanel] = useState<'review' | 'graph' | 'feedback'>('review');
 
   useEffect(() => {
     if (!token || !account || account.role === 'mapper') return;
     return subscribeToEvents(origin, token, event => {
       if (event.type.startsWith('graph.')) setGraphRevision(value => value + 1);
+      if (event.type.startsWith('grievance.') || event.type.startsWith('task.')) setFeedbackRevision(value => value + 1);
       if (event.type.startsWith('review.')) setReviewRevision(value => value + 1);
       if ((event.type.startsWith('incident.') || event.type === 'system.public_address_changed')) setDispatchRevision(value => value + 1);
     }, state => {
@@ -83,9 +87,11 @@ function Console() {
               <nav aria-label="Reviewer tools">
                 <button aria-pressed={panel === 'review'} onClick={() => setPanel('review')}>Review captures</button>
                 <button aria-pressed={panel === 'graph'} onClick={() => setPanel('graph')}>Walking graph</button>
+                <button aria-pressed={panel === 'feedback'} onClick={() => setPanel('feedback')}>Field feedback</button>
               </nav>
               {panel === 'review' ? <Review origin={origin} token={token} revision={reviewRevision} /> :
-                <GraphReview origin={origin} token={token} revision={graphRevision} />}
+                panel === 'graph' ? <GraphReview origin={origin} token={token} revision={graphRevision} /> :
+                  <FeedbackReview origin={origin} token={token} revision={feedbackRevision} />}
             </>}
         </>
       ) : (
@@ -96,6 +102,7 @@ function Console() {
         </form>
       )}
       {status && <p role="status">{status}</p>}
+      {!account && <p><a href="/report">Report a location problem</a></p>}
     </main>
   );
 }
@@ -103,4 +110,5 @@ function Console() {
 const responder = /^\/responder\/([a-f0-9]{64})\/?$/.exec(window.location.pathname);
 const locationShare = /^\/location-share\/([a-f0-9]{64})\/?$/.exec(window.location.pathname);
 createRoot(document.getElementById('root')!).render(responder ? <ResponderPage origin={origin} token={responder[1]} /> :
-  locationShare ? <LocationSharePage origin={origin} token={locationShare[1]} /> : <Console />);
+  locationShare ? <LocationSharePage origin={origin} token={locationShare[1]} /> :
+  /^\/report\/?$/.test(window.location.pathname) ? <PublicReportPage origin={origin} /> : <Console />);

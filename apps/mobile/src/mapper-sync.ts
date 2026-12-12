@@ -1,3 +1,4 @@
+import { sendConsents } from './consent-queue';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { components } from '@doorstep/shared/api-types';
 import { createDoorstepClient } from '@doorstep/shared/api';
@@ -106,10 +107,11 @@ export async function syncMapper(
     if (!data.hasMore) break;
   }
 
+  const pendingConsents = await sendConsents(client, db, token, deviceId);
   await uploadQueuedPhotos(client, db, token, deviceId);
   await reportPending(client, db, token, deviceId);
   const photos = await db.getFirstAsync<{ count: number }>(
     'SELECT count(*) AS count FROM photo_queue WHERE device_id = ?', deviceId,
   );
-  return { zone, deferred, flagged, pendingPhotos: photos?.count ?? 0 };
+  return { zone, deferred, flagged, pendingConsents, pendingPhotos: photos?.count ?? 0 };
 }
