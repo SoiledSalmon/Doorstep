@@ -24,18 +24,51 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if request.method not in self.IDEMPOTENT_METHODS:
             return await call_next(request)
 
-        # Skip for certain paths that don't need idempotency
-        if request.url.path in [
+        path = request.url.path.removeprefix("/api/v1")
+        # Skip paths that handle their own idempotency.
+        if path.startswith("/photos/") and (path.endswith("/flags") or request.method == "DELETE"):
+            return await call_next(request)
+        if path.startswith("/devices/") and path.endswith("/revoke"):
+            return await call_next(request)
+
+        if path in {"/incidents", "/routes", "/public/reports", "/grievances", "/imagery/runs"} or path.startswith(
+            ("/public/responder/", "/public/location-shares/", "/public/reports/", "/assignments/", "/grievances/")
+        ):
+            return await call_next(request)
+        if path.startswith("/incidents/") and path.rsplit("/", 1)[-1] in {
+            "acknowledgement", "lock", "location", "location-shares", "assignments", "outcome", "cancellation", "closure",
+        }:
+            return await call_next(request)
+
+        if request.method == "PUT" and path.startswith("/photos/") and path.count("/") == 2:
+            return await call_next(request)
+        if path.startswith("/zones/") and path.endswith("/bootstrap-imports"):
+            return await call_next(request)
+        if path in {"/residents/claims", "/sos"} or path.startswith("/residents/me/"):
+            return await call_next(request)
+        if path.startswith("/units/") and path.endswith(("/claim-codes", "/resident-bindings/revocation")):
+            return await call_next(request)
+        if path.startswith(("/access-points/", "/zones/")) and request.method in {"PATCH", "DELETE"}:
+            return await call_next(request)
+        if path.startswith("/structures/") and path.endswith(("/retirement", "/service-records/archive")):
+            return await call_next(request)
+        if path.startswith("/review/edits/") and path.endswith("/decision"):
+            return await call_next(request)
+        if path.startswith("/tasks/") and (request.method == "PATCH" or path.endswith("/evidence")):
+            return await call_next(request)
+        if path.startswith("/accounts/") and request.method in {"PATCH", "PUT"}:
+            return await call_next(request)
+        if path.startswith("/units/") and path.endswith("/consents/withdrawals"):
+            return await call_next(request)
+        if path in [
             "/auth/login", "/auth/refresh", "/auth/logout", "/health", "/config",
-            "/sync/push", "/sync/pull",
+            "/devices", "/sync/push", "/sync/pull", "/sync/status", "/consents", "/live/tickets",
         ]:
             return await call_next(request)
 
         idempotency_key = request.headers.get("Idempotency-Key")
         if not idempotency_key:
             # For sync push, clientOpId provides idempotency instead
-            if request.url.path == "/sync/push":
-                return await call_next(request)
             return error_response(
                 ErrorCode.VALIDATION_ERROR,
                 "Idempotency-Key header is required for this request.",
@@ -147,17 +180,18 @@ class ConcurrencyLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         # Skip health checks
-        if request.url.path == "/health":
+        if request.url.path in {"/health", "/api/v1/health"}:
             return await call_next(request)
 
         if self.current >= self.max_concurrent:
             logger.warning("concurrency_limit_reached", current=self.current, max=self.max_concurrent)
-            retry_after = 5
-            return error_response(
+            response = error_response(
                 ErrorCode.SERVER_BUSY,
                 "Server is busy. Please retry shortly.",
                 status_code=503,
             )
+            response.headers["Retry-After"] = "5"
+            return response
 
         self.current += 1
         try:
@@ -169,56 +203,15 @@ class ConcurrencyLimitMiddleware(BaseHTTPMiddleware):
 class LoggingMiddleware(BaseHTTPMiddleware):
     """Structured logging middleware (B2.2 - log scrubber)."""
 
-    SENSITIVE_PATHS = {
-        "/consents",
-        "/units/",
-        "/occupants",
-    }
-
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        start_time = time.time()
-
-        # Determine if this is a sensitive route
-        is_sensitive = any(request.url.path.startswith(p) for p in self.SENSITIVE_PATHS)
-
-        # Log request (without body for sensitive routes)
-        log_data = {
-            "method": request.method,
-            "path": request.url.path,
-            "query": str(request.query_params),
-            "client_ip": request.client.host if request.client else None,
-        }
-
-        if not is_sensitive:
-            body = await request.body()
-            if body:
-                try:
-                    log_data["body"] = json.loads(body.decode())
-                except Exception:
-                    log_data["body"] = "<binary>"
-
-        logger.info("request_started", **log_data)
-
-        try:
-            response = await call_next(request)
-            duration_ms = (time.time() - start_time) * 1000
-
-            logger.info(
-                "request_completed",
-                method=request.method,
-                path=request.url.path,
-                status_code=response.status_code,
-                duration_ms=round(duration_ms, 2),
-            )
-            return response
-
-        except Exception as e:
-            duration_ms = (time.time() - start_time) * 1000
-            logger.error(
-                "request_failed",
-                method=request.method,
-                path=request.url.path,
-                error=str(e),
-                duration_ms=round(duration_ms, 2),
-            )
-            raise
+        start_time = time.monotonic()
+        response = await call_next(request)
+        route = request.scope.get("route")
+        logger.info(
+            "request_completed",
+            method=request.method,
+            route=getattr(route, "path", None),
+            status_code=response.status_code,
+            duration_ms=round((time.monotonic() - start_time) * 1000, 2),
+        )
+        return response

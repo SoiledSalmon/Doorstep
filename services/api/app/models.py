@@ -38,14 +38,20 @@ class DuplicateDecision(str, enum.Enum):
 
 class SyncOpType(str, enum.Enum):
     structure_create = "structure.create"
+    candidate_confirm = "candidate.confirm"
+    candidate_reject = "candidate.reject"
     structure_update = "structure.update"
     structure_delete = "structure.delete"
+    entrance_upsert = "entrance.upsert"
     entrance_create = "entrance.create"
     entrance_update = "entrance.update"
     entrance_delete = "entrance.delete"
+    unit_upsert = "unit.upsert"
     unit_create = "unit.create"
     unit_update = "unit.update"
     unit_delete = "unit.delete"
+    service_record_upsert = "service_record.upsert"
+    service_record_verify = "service_record.verify"
     service_create = "service.create"
     service_update = "service.update"
     service_delete = "service.delete"
@@ -141,11 +147,14 @@ class Device(Base):
     account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True)
     label = Column(String(120), nullable=False)
     kind = Column(SQLEnum(DeviceKind), nullable=False)
+    resident_auth_nonce = Column(UUID(as_uuid=True), nullable=True)
     revoked = Column(Boolean, nullable=False, default=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
     pending_ops_count = Column(Integer, nullable=False, default=0)
     pending_photos_count = Column(Integer, nullable=False, default=0)
+    pending_consents_count = Column(Integer, nullable=False, default=0)
+    pending_reported_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     account = relationship("Account", back_populates="devices")
@@ -154,6 +163,7 @@ class Device(Base):
 
 class Zone(Base):
     __tablename__ = "zones"
+    updated_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     name = Column(String(120), nullable=False)
     code_prefix = Column(String(2), nullable=False)
@@ -165,8 +175,15 @@ class Zone(Base):
     graph_versions = relationship("GraphVersion", back_populates="zone")
 
 
+class AccountZone(Base):
+    __tablename__ = "account_zones"
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), primary_key=True)
+
+
 class AccessPoint(Base):
     __tablename__ = "access_points"
+    archived_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
     label = Column(String(120), nullable=False)
@@ -191,6 +208,8 @@ class Structure(Base):
     landmark_name = Column(String(120), nullable=True)
     source = Column(String(20), nullable=False)  # mapper, bootstrap
     bootstrap_confidence = Column(Float, nullable=True)
+    bootstrap_outcome = Column(String(20), nullable=True)
+    photo_missing = Column(Boolean, nullable=False, default=False)
     merged_into = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="SET NULL"), nullable=True, index=True)
     needs_verification = Column(Boolean, nullable=False, default=False)
     last_verified = Column(DateTime(timezone=True), nullable=True)
@@ -222,6 +241,7 @@ class Entrance(Base):
     is_primary = Column(Boolean, nullable=False, default=False)
     location = Column(JSONB, nullable=False)  # GeoJSON Point
     photo_id = Column(UUID(as_uuid=True), ForeignKey("photos.id", ondelete="SET NULL"), nullable=True)
+    photo_missing = Column(Boolean, nullable=False, default=False)
     snapped_node_id = Column(String(64), nullable=True)  # Graph node ID
     snapped_distance = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -256,14 +276,15 @@ class Unit(Base):
 
 class ServiceRecord(Base):
     __tablename__ = "service_records"
+    archived_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
-    unit_id = Column(UUID(as_uuid=True), ForeignKey("units.id", ondelete="CASCADE"), nullable=False, index=True)
+    unit_id = Column(UUID(as_uuid=True), ForeignKey("units.id", ondelete="CASCADE"), nullable=True, index=True)
     type = Column(String(30), nullable=False)  # water, electricity, sanitation, etc.
     source = Column(String(40), nullable=False)  # shared_tap, grid, shared_toilet, etc.
-    supply_hours = Column(Integer, nullable=False)
-    quality = Column(String(20), nullable=False)  # good, fair, poor
-    shared_with_count = Column(Integer, nullable=False, default=0)
+    supply_hours = Column(Float, nullable=True)
+    quality = Column(String(20), nullable=True)  # good, fair, poor
+    shared_with_count = Column(Integer, nullable=True, default=0)
     last_verified = Column(DateTime(timezone=True), nullable=True)
     verification_method = Column(String(40), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -276,7 +297,12 @@ class ServiceRecord(Base):
 class Trace(Base):
     __tablename__ = "traces"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
+    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=True, index=True)
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
+    purpose = Column(String(20), nullable=False, default="walk")
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    complete = Column(Boolean, nullable=False, default=True)
     device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     start_access_point_id = Column(UUID(as_uuid=True), ForeignKey("access_points.id", ondelete="SET NULL"), nullable=True)
     end_entrance_id = Column(UUID(as_uuid=True), ForeignKey("entrances.id", ondelete="SET NULL"), nullable=True)
@@ -340,7 +366,7 @@ class SyncOperation(Base):
     device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
     client_op_id = Column(UUID(as_uuid=True), nullable=False, index=True)
     seq = Column(BigInteger, nullable=False)
-    op_type = Column(SQLEnum(SyncOpType), nullable=False)
+    op_type = Column(SQLEnum(SyncOpType, values_callable=lambda members: [member.value for member in members]), nullable=False)
     payload = Column(JSONB, nullable=False)
     result_status = Column(SQLEnum(SyncOpStatus), nullable=True)
     result_payload = Column(JSONB, nullable=True)
@@ -357,6 +383,8 @@ class SyncOperation(Base):
 
 class ChangeLog(Base):
     __tablename__ = "change_log"
+    __table_args__ = (Index("ix_change_log_zone_cursor", "zone_id", "cursor"),)
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="SET NULL"), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     cursor = Column(BigInteger, nullable=False, unique=True, index=True)
     table_name = Column(String(64), nullable=False)
@@ -368,6 +396,23 @@ class ChangeLog(Base):
     device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     sync_op_id = Column(UUID(as_uuid=True), ForeignKey("sync_operations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class StructureFieldEdit(Base):
+    __tablename__ = "structure_field_edits"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
+    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
+    original_id = Column(UUID(as_uuid=True), nullable=False)
+    field = Column(String(32), nullable=False)
+    value = Column(JSONB, nullable=True)
+    previous = Column(JSONB, nullable=True)
+    actor = Column(JSONB, nullable=False)
+    captured_at = Column(DateTime(timezone=True), nullable=True)
+    received_at = Column(DateTime(timezone=True), nullable=False)
+    edit_version = Column(BigInteger, nullable=True)
+    outcome = Column(String(24), nullable=False)
+    review_kind = Column(String(24), nullable=True, index=True)
+    decision = Column(String(24), nullable=True)
 
 
 class AuditLog(Base):
@@ -385,6 +430,9 @@ class AuditLog(Base):
 
 class GraphVersion(Base):
     __tablename__ = "graph_versions"
+    base_version_id = Column(UUID(as_uuid=True), ForeignKey("graph_versions.id", ondelete="SET NULL"), nullable=True)
+    removed_edge_ids = Column(JSONB, nullable=False, default=list)
+    failure_reason = Column(String(160), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
     status = Column(String(20), nullable=False, default="draft")  # draft, published, failed
@@ -405,6 +453,11 @@ class GraphVersion(Base):
 
 class Incident(Base):
     __tablename__ = "incidents"
+    pinned_route = Column(JSONB, nullable=True)
+    resolved_location = Column(JSONB, nullable=True)
+    route_refusal = Column(String(40), nullable=True)
+    dispatch_note = Column(Text, nullable=True)
+    resident_binding_id = Column(UUID(as_uuid=True), ForeignKey("resident_bindings.id", ondelete="SET NULL"), index=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated ID for idempotency
     status = Column(SQLEnum(IncidentStatus), nullable=False, default=IncidentStatus.incoming, index=True)
@@ -461,6 +514,7 @@ class IncidentLock(Base):
 
 class LocationShareToken(Base):
     __tablename__ = "location_share_tokens"
+    share_info = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
     token = Column(String(64), unique=True, nullable=False, index=True)
@@ -474,6 +528,7 @@ class LocationShareToken(Base):
 
 class ResponderToken(Base):
     __tablename__ = "responder_tokens"
+    assignment = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
     token = Column(String(64), unique=True, nullable=False, index=True)
@@ -485,6 +540,8 @@ class ResponderToken(Base):
 
 class ResponderOutcomeRecord(Base):
     __tablename__ = "responder_outcomes"
+    request_hash = Column(String(64), nullable=True)
+    intent_id = Column(UUID(as_uuid=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
     responder_token_id = Column(UUID(as_uuid=True), ForeignKey("responder_tokens.id", ondelete="SET NULL"), nullable=True)
@@ -503,6 +560,7 @@ class ClaimCode(Base):
     code = Column(String(6), nullable=False, unique=True, index=True)  # 6 digits
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
+    redeem_intent = Column(UUID(as_uuid=True), nullable=True)
     used_by_device_id = Column(UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -527,10 +585,28 @@ class ResidentBinding(Base):
     )
 
 
+class ResidentClaimLimit(Base):
+    __tablename__ = "resident_claim_limits"
+    scope = Column(String(64), primary_key=True)
+    window = Column(BigInteger, primary_key=True)
+    attempts = Column(Integer, nullable=False)
+
+
+class SosReceipt(Base):
+    __tablename__ = "sos_receipts"
+    binding_id = Column(UUID(as_uuid=True), ForeignKey("resident_bindings.id", ondelete="CASCADE"), primary_key=True)
+    intent = Column(UUID(as_uuid=True), primary_key=True)
+    incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False)
+    request_hash = Column(String(64), nullable=False)
+    already_open = Column(Boolean, nullable=False)
+
+
 class Task(Base):
     __tablename__ = "tasks"
+    __mapper_args__ = {"eager_defaults": True}
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=True, index=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
+    structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=True, index=True)
     priority = Column(SQLEnum(TaskPriority), nullable=False, index=True)
     status = Column(SQLEnum(TaskStatus), nullable=False, default=TaskStatus.open, index=True)
     title = Column(String(200), nullable=False)
@@ -549,6 +625,8 @@ class Task(Base):
 
 class Grievance(Base):
     __tablename__ = "grievances"
+    __mapper_args__ = {"eager_defaults": True}
+    report_info = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     structure_id = Column(UUID(as_uuid=True), ForeignKey("structures.id", ondelete="CASCADE"), nullable=False, index=True)
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated for idempotency
@@ -571,6 +649,8 @@ class Grievance(Base):
 
 class ImageryRun(Base):
     __tablename__ = "imagery_runs"
+    zone_id = Column(UUID(as_uuid=True), ForeignKey("zones.id", ondelete="CASCADE"), nullable=True, index=True)
+    import_receipt = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     run_key = Column(String(64), unique=True, nullable=False, index=True)  # Idempotency key
     period_start = Column(DateTime(timezone=True), nullable=False)
@@ -595,6 +675,14 @@ class LiveEvent(Base):
     payload = Column(JSONB, nullable=False, default=dict)
     roles = Column(JSONB, nullable=False, default=list)  # Roles that should receive this event
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class LiveTicket(Base):
+    __tablename__ = "live_tickets"
+    token_hash = Column(String(64), primary_key=True)
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    role = Column(SQLEnum(AccountRole), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class IdempotencyKey(Base):

@@ -472,6 +472,74 @@ paths:
               schema: { $ref: "#/components/schemas/Zone" }
         "422": { $ref: "#/components/responses/Unprocessable" }
 
+  /zones/{zoneId}/bootstrap-imports:
+    post:
+      tags: [registry]
+      operationId: importOpenBuildings
+      summary: Import zone-clipped Open Buildings v3 footprints as unverified candidates
+      description: A zone and source ID identify a candidate. Reimporting preserves field decisions.
+      x-roles: [admin]
+      parameters: [{ $ref: "#/components/parameters/ZoneId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [footprints]
+              properties:
+                footprints:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [sourceId, confidence, footprint]
+                    properties:
+                      sourceId: { type: string, minLength: 1, maxLength: 160 }
+                      confidence: { type: number, minimum: 0, maximum: 1 }
+                      footprint:
+                        type: object
+                        required: [type, coordinates]
+                        properties:
+                          type: { type: string, enum: [Polygon, MultiPolygon] }
+                          coordinates: { type: array, items: {} }
+      responses:
+        "200":
+          description: Candidate IDs created and source IDs skipped
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [createdIds, existingSourceIds, outsideSourceIds]
+                properties:
+                  createdIds: { type: array, items: { type: string, format: uuid } }
+                  existingSourceIds: { type: array, items: { type: string } }
+                  outsideSourceIds: { type: array, items: { type: string } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /zones/{zoneId}/bootstrap-outcomes:
+    get:
+      tags: [registry]
+      operationId: getBootstrapOutcomes
+      summary: Count mapper outcomes for imported candidates and confirmed mapper captures
+      x-roles: [admin]
+      parameters: [{ $ref: "#/components/parameters/ZoneId" }]
+      responses:
+        "200":
+          description: Bootstrap outcome counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [confirmed, adjusted, rejected, pending, missed]
+                properties:
+                  confirmed: { type: integer }
+                  adjusted: { type: integer }
+                  rejected: { type: integer }
+                  pending: { type: integer }
+                  missed: { type: integer }
+
   /zones/{zoneId}/access-points:
     get:
       tags: [zones]
@@ -741,6 +809,7 @@ paths:
                     required: [data]
                     properties:
                       data: { type: array, items: { $ref: "#/components/schemas/StructureSearchHit" } }
+        "422": { $ref: "#/components/responses/Unprocessable" }
 
   /structures/{structureId}:
     get:
@@ -1685,6 +1754,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Incident" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
 
   /incidents/{incidentId}:
     get:
@@ -1718,6 +1789,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Incident" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
 
   /incidents/{incidentId}/lock:
     post:
@@ -2797,6 +2870,7 @@ components:
           description: Candidates, pending and confirmed structures with entrances and units. Retired ones are listed by code only.
           items: { $ref: "#/components/schemas/StructureDetail" }
         retiredCodes: { type: array, items: { $ref: "#/components/schemas/RetiredCode" } }
+        serviceRecords: { type: array, items: { $ref: "#/components/schemas/ServiceRecord" } }
         tasks: { type: array, items: { $ref: "#/components/schemas/VerificationTask" } }
         cursor: { type: string, description: "Pass to GET /sync/pull next" }
         generatedAt: { type: string, format: date-time }
@@ -3232,6 +3306,17 @@ components:
             - $ref: "#/components/schemas/ServiceRecord"
             - $ref: "#/components/schemas/VerificationTask"
             - $ref: "#/components/schemas/RetiredCode"
+            - $ref: "#/components/schemas/SyncPhoto"
+
+    SyncPhoto:
+      type: object
+      required: [id, structureId, sha256, sizeBytes, uploadedAt]
+      properties:
+        id: { type: string, format: uuid }
+        structureId: { type: string, format: uuid }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        sizeBytes: { type: integer, minimum: 1 }
+        uploadedAt: { type: [string, "null"], format: date-time }
 
     SyncPullResponse:
       type: object
@@ -3413,7 +3498,7 @@ components:
         targetType: { type: string, enum: [entrance, access_point] }
         targetId: { type: string, format: uuid }
         routable: { type: boolean }
-        distanceM: { type: number }
+        distanceM: { type: [number, "null"], description: "Null when this version has no nodes to measure from" }
         nodeId: { type: [string, "null"] }
         wasRoutableInPublished: { type: boolean }
 

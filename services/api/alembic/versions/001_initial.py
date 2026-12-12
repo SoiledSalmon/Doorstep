@@ -126,7 +126,6 @@ def upgrade() -> None:
         sa.Column('snapped_distance', sa.Float(), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.ForeignKeyConstraint(['photo_id'], ['photos.id'], ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['structure_id'], ['structures.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id'),
     )
@@ -216,6 +215,10 @@ def upgrade() -> None:
     )
     op.create_index('ix_photos_structure_id', 'photos', ['structure_id'])
     op.create_index('ix_photos_sha256', 'photos', ['sha256'], unique=True)
+
+    op.create_foreign_key(
+        'fk_entrances_photo_id', 'entrances', 'photos', ['photo_id'], ['id'], ondelete='SET NULL'
+    )
 
     # Duplicate Candidates table
     op.create_table(
@@ -649,6 +652,7 @@ def downgrade() -> None:
     op.drop_table('sync_operations')
     op.drop_table('retired_codes')
     op.drop_table('duplicate_candidates')
+    op.drop_constraint('fk_entrances_photo_id', 'entrances', type_='foreignkey')
     op.drop_table('photos')
     op.drop_table('traces')
     op.drop_table('service_records')

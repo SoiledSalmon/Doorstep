@@ -169,7 +169,8 @@ async def detect_duplicates(
     result = await db.execute(
         select(Structure).where(
             Structure.zone_id == new_structure.zone_id,
-            Structure.status == StructureStatus.confirmed,
+            Structure.id != new_structure.id,
+            Structure.status.in_([StructureStatus.confirmed, StructureStatus.pending_review, StructureStatus.candidate]),
         )
     )
     confirmed = result.scalars().all()
@@ -221,37 +222,22 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
     dlambda = radians(lon2 - lon1)
 
     a = sin(dphi / 2) ** 2 + cos(phi1) * cos(phi2) * sin(dlambda / 2) ** 2
+    a = max(0.0, min(1.0, a))
     return 2 * R * atan2(sqrt(a), sqrt(1 - a))
 
 
 def footprint_overlap_ratio(footprint1: dict, footprint2: dict) -> float:
-    """Calculate IoU ratio of two polygon footprints (simplified using bbox)."""
-    # Simplified: use bounding box intersection over union
-    def get_bbox(geom):
-        coords = geom["coordinates"][0]
-        lons = [c[0] for c in coords]
-        lats = [c[1] for c in coords]
-        return min(lons), min(lats), max(lons), max(lats)
+    """Calculate footprint intersection-over-union for credible polygon shapes."""
+    from shapely.geometry import shape
 
-    minx1, miny1, maxx1, maxy1 = get_bbox(footprint1)
-    minx2, miny2, maxx2, maxy2 = get_bbox(footprint2)
-
-    # Intersection
-    ix_min = max(minx1, minx2)
-    iy_min = max(miny1, miny2)
-    ix_max = min(maxx1, maxx2)
-    iy_max = min(maxy1, maxy2)
-
-    if ix_max <= ix_min or iy_max <= iy_min:
+    if not footprint1 or not footprint2:
         return 0.0
-
-    intersection = (ix_max - ix_min) * (iy_max - iy_min)
-    area1 = (maxx1 - minx1) * (maxy1 - miny1)
-    area2 = (maxx2 - minx2) * (maxy2 - miny2)
-    union = area1 + area2 - intersection
-
-    return intersection / union if union > 0 else 0.0
-
+    a, b = shape(footprint1), shape(footprint2)
+    if not a.is_valid or not b.is_valid:
+        return 0.0
+    intersection = a.intersection(b).area
+    union = a.area + b.area - intersection
+    return intersection / union if union else 0.0
 
 async def create_duplicate_candidate(
     db: AsyncSession,

@@ -1,15 +1,22 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 import structlog
 
 from app.config import settings
-from app.database import init_db, close_db, get_vault_db
+from app.database import close_db, get_vault_db
 from app.security import verify_service_token
-from app.models import Persona, Consent, ConsentScope, ConsentStatus, DisclosureAudit, IdempotencyKey
+from app.models import (
+    Consent, ConsentAudit, ConsentScope, ConsentStatus, DisclosureAudit,
+    IdempotencyKey, Persona, WithdrawalRequestedByKind,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from pydantic import BaseModel, Field
+from sqlalchemy import cast, literal, select, tuple_, union_all
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import insert
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+from hashlib import sha256
 from typing import Optional, List
 from datetime import datetime, timezone
 import uuid
@@ -38,8 +45,6 @@ logger = structlog.get_logger()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("vault_starting_up")
-    await init_db()
-    logger.info("vault_database_initialized")
     yield
     logger.info("vault_shutting_down")
     await close_db()
@@ -62,25 +67,30 @@ app.add_middleware(
 )
 
 
-@app.get("/health")
+@app.get("/health", include_in_schema=False)
+@app.get("/v1/health")
 async def health_check(db: AsyncSession = Depends(get_vault_db)):
     """Health check for vault service."""
     try:
         await db.execute(select(1))
         return {"status": "healthy", "components": {"vault_db": "healthy"}}
     except Exception as e:
-        logger.warning("vault_health_check_failed", error=str(e))
-        return {"status": "unhealthy", "components": {"vault_db": "unhealthy"}}
+        logger.warning("vault_health_check_failed", exception_type=type(e).__name__)
+        raise HTTPException(status_code=503, detail="Vault database unavailable") from None
 
 
 # Pydantic models for API
-class PersonaCreate(BaseModel):
-    name: str = Field(..., max_length=80)
+class VaultRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel)
+
+
+class PersonaCreate(VaultRequest):
+    name: Optional[str] = Field(None, max_length=80)
     phone: Optional[str] = Field(None, max_length=20)
     notes: Optional[str] = Field(None, max_length=500)
 
 
-class ConsentCaptureRequest(BaseModel):
+class ConsentCaptureRequest(VaultRequest):
     unit_ref: str
     persona_ref: Optional[str] = None
     persona: Optional[PersonaCreate] = None
@@ -90,7 +100,8 @@ class ConsentCaptureRequest(BaseModel):
     captured_at: datetime
 
 
-class ConsentSummary(BaseModel):
+class ConsentSummary(VaultRequest):
+    consent_id: str
     persona_ref: str
     scope: ConsentScope
     status: ConsentStatus
@@ -98,15 +109,20 @@ class ConsentSummary(BaseModel):
     withdrawn_at: Optional[datetime] = None
 
 
-class WithdrawalRequest(BaseModel):
+class WithdrawalActor(BaseModel):
+    kind: WithdrawalRequestedByKind
+    id: uuid.UUID
+
+
+class WithdrawalRequest(VaultRequest):
     persona_ref: str
     unit_ref: str
     scopes: Optional[List[ConsentScope]] = None
     delete_identity: bool = False
-    requested_by: dict  # {kind: resident_device|mapper|admin, id: uuid}
+    requested_by: WithdrawalActor
 
 
-class DisclosureCheckRequest(BaseModel):
+class DisclosureCheckRequest(VaultRequest):
     unit_ref: str
     requester: str  # Dispatcher account ID
     purpose: str = "dispatch"
@@ -115,23 +131,44 @@ class DisclosureCheckRequest(BaseModel):
 
 
 class DisclosureResponse(BaseModel):
-    audit_id: str
+    auditId: str
     occupants: List[dict]
 
 
+async def claim_receipt(db: AsyncSession, action: str, key: str, request: VaultRequest):
+    scoped_key = sha256(f"{action}:{key}".encode("utf-8")).hexdigest()
+    fingerprint = sha256(request.model_dump_json().encode("utf-8")).hexdigest()
+    inserted = await db.execute(
+        insert(IdempotencyKey)
+        .values(key=scoped_key, request_hash=fingerprint)
+        .on_conflict_do_nothing(index_elements=["key"])
+        .returning(IdempotencyKey.id)
+    )
+    new_id = inserted.scalar_one_or_none()
+    if new_id is None:
+        saved = await db.scalar(select(IdempotencyKey).where(IdempotencyKey.key == scoped_key))
+        if saved.request_hash != fingerprint:
+            raise HTTPException(status_code=422, detail="Idempotency key reused")
+        return saved, saved.response_body
+    return await db.get(IdempotencyKey, new_id), None
+
+
+
 # POST /consents - Capture consent (B8.1, B8.3)
-@app.post("/consents", status_code=201, dependencies=[Depends(verify_service_token)])
+@app.post("/v1/consents", status_code=201, dependencies=[Depends(verify_service_token)])
 async def capture_consent(
     request: ConsentCaptureRequest,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
     db: AsyncSession = Depends(get_vault_db),
 ):
     """Create a persona (or reuse one by personaRef) and record granted scopes."""
-    # Check idempotency key (header would be passed via request in real implementation)
-    # For now, skip idempotency check in this simplified version
+    receipt, replay = await claim_receipt(db, "capture", idempotency_key, request)
+    if replay is not None:
+        return replay
 
     if request.persona_ref:
         # Reuse existing persona
-        result = await db.execute(select(Persona).where(Persona.id == uuid.UUID(request.persona_ref)))
+        result = await db.execute(select(Persona).where(Persona.id == uuid.UUID(request.persona_ref)).with_for_update())
         persona = result.scalar_one_or_none()
         if not persona:
             raise HTTPException(status_code=404, detail="Persona not found")
@@ -162,13 +199,20 @@ async def capture_consent(
         await db.flush()
         consent_ids.append(str(consent.id))
 
+    db.add(ConsentAudit(
+        kind="capture", actor_kind="mapper", actor_id=uuid.UUID(request.captured_by),
+        unit_ref=uuid.UUID(request.unit_ref), persona_ref=persona.id,
+        scopes=[scope.value for scope in request.scopes],
+    ))
+    result = {"personaRef": str(persona.id), "consentIds": consent_ids}
+    receipt.response_status = 201
+    receipt.response_body = result
     await db.commit()
-
-    return {"personaRef": str(persona.id), "consentIds": consent_ids}
+    return result
 
 
 # GET /units/{unitRef}/consents - List unit consents (B8.3)
-@app.get("/units/{unit_ref}/consents", response_model=List[ConsentSummary], dependencies=[Depends(verify_service_token)])
+@app.get("/v1/units/{unit_ref}/consents", response_model=List[ConsentSummary], dependencies=[Depends(verify_service_token)])
 async def list_unit_consents(unit_ref: str, db: AsyncSession = Depends(get_vault_db)):
     """Scope and status per persona for a unit. Never returns identity values."""
     result = await db.execute(
@@ -181,26 +225,30 @@ async def list_unit_consents(unit_ref: str, db: AsyncSession = Depends(get_vault
 
     return [
         ConsentSummary(
-            persona_ref=str(c.persona_id),
+            consentId=str(c.id),
+            personaRef=str(c.persona_id),
             scope=c.scope,
             status=c.status,
-            captured_at=c.captured_at,
-            withdrawn_at=c.withdrawn_at,
+            capturedAt=c.captured_at,
+            withdrawnAt=c.withdrawn_at,
         )
         for c in consents
     ]
 
 
 # POST /withdrawals - Withdraw consent (B8.3, PV-03, PV-07)
-@app.post("/withdrawals", dependencies=[Depends(verify_service_token)])
+@app.post("/v1/withdrawals", dependencies=[Depends(verify_service_token)])
 async def withdraw_consent(
     request: WithdrawalRequest,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128),
     db: AsyncSession = Depends(get_vault_db),
 ):
     """Withdraw scopes; optionally delete the persona's identity."""
-    # Check idempotency key
+    receipt, replay = await claim_receipt(db, "withdraw", idempotency_key, request)
+    if replay is not None:
+        return replay
 
-    result = await db.execute(select(Persona).where(Persona.id == uuid.UUID(request.persona_ref)))
+    result = await db.execute(select(Persona).where(Persona.id == uuid.UUID(request.persona_ref)).with_for_update())
     persona = result.scalar_one_or_none()
     if not persona:
         raise HTTPException(status_code=404, detail="Persona not found")
@@ -224,9 +272,10 @@ async def withdraw_consent(
     for consent in consents:
         consent.status = ConsentStatus.withdrawn
         consent.withdrawn_at = datetime.now(timezone.utc)
-        consent.withdrawn_by = request.requested_by.get("kind")
+        consent.withdrawn_by = request.requested_by.kind.value
         withdrawn_ids.append(str(consent.id))
 
+    await db.flush()
     identity_deleted = False
     if request.delete_identity:
         # Check if persona has any remaining granted consents
@@ -241,15 +290,29 @@ async def withdraw_consent(
             await db.delete(persona)
             identity_deleted = True
 
-    await db.commit()
+    audit = {
+        "actor_kind": request.requested_by.kind.value,
+        "actor_id": request.requested_by.id,
+        "unit_ref": uuid.UUID(request.unit_ref),
+        "persona_ref": persona.id,
+        "scopes": [consent.scope.value for consent in consents],
+    }
+    db.add(ConsentAudit(kind="withdrawal", **audit))
+    if identity_deleted:
+        db.add(ConsentAudit(kind="identity_deleted", **audit))
 
-    return {"withdrawnConsentIds": withdrawn_ids, "identityDeleted": identity_deleted}
+    result = {"withdrawnConsentIds": withdrawn_ids, "identityDeleted": identity_deleted}
+    receipt.response_status = 200
+    receipt.response_body = result
+    await db.commit()
+    return result
 
 
 # POST /disclosures - Check disclosure (B8.2, B8.4, PV-01, PV-02, PV-03)
-@app.post("/disclosures", response_model=DisclosureResponse, dependencies=[Depends(verify_service_token)])
+@app.post("/v1/disclosures", response_model=DisclosureResponse, dependencies=[Depends(verify_service_token)])
 async def check_disclosure(
     request: DisclosureCheckRequest,
+    response: Response,
     db: AsyncSession = Depends(get_vault_db),
 ):
     """'What may dispatch see for this unit?' Answers per scope and audits the request and the answer."""
@@ -301,7 +364,56 @@ async def check_disclosure(
     db.add(audit)
     await db.commit()
 
-    return DisclosureResponse(audit_id=str(audit.id), occupants=occupants)
+    response.headers["Cache-Control"] = "no-store"
+    return DisclosureResponse(auditId=str(audit.id), occupants=occupants)
+
+
+@app.get("/v1/audit", dependencies=[Depends(verify_service_token)])
+async def list_audit(
+    unit_ref: uuid.UUID | None = Query(None, alias="unitRef"),
+    cursor: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_vault_db),
+):
+    audits = union_all(
+        select(
+            ConsentAudit.id.label("id"), ConsentAudit.created_at.label("at"),
+            ConsentAudit.kind.label("kind"), ConsentAudit.actor_id.label("requester"),
+            ConsentAudit.unit_ref.label("unit_ref"), cast(None, UUID(as_uuid=True)).label("incident_ref"),
+            ConsentAudit.scopes.label("requested"), cast(None, JSONB).label("granted"),
+        ),
+        select(
+            DisclosureAudit.id, DisclosureAudit.created_at, literal("disclosure_check"),
+            DisclosureAudit.requester, DisclosureAudit.unit_ref, DisclosureAudit.incident_ref,
+            DisclosureAudit.scopes_requested, DisclosureAudit.granted_scopes,
+        ),
+    ).subquery()
+    query = select(audits).order_by(audits.c.at.desc(), audits.c.id.desc()).limit(limit + 1)
+    if unit_ref is not None:
+        query = query.where(audits.c.unit_ref == unit_ref)
+    if cursor:
+        try:
+            timestamp, row_id = cursor.split("|", 1)
+            at = datetime.fromisoformat(timestamp)
+            if at.tzinfo is None:
+                raise ValueError
+            row_id = uuid.UUID(row_id)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid audit cursor") from None
+        query = query.where(tuple_(audits.c.at, audits.c.id) < tuple_(at, row_id))
+    rows = (await db.execute(query)).all()
+    page = rows[:limit]
+    return {
+        "data": [
+            {
+                "id": row.id, "at": row.at, "kind": row.kind, "requester": row.requester,
+                "unitRef": row.unit_ref, "incidentRef": row.incident_ref,
+                "scopesRequested": row.requested or [], "scopesGranted": row.granted or [],
+            }
+            for row in page
+        ],
+        "nextCursor": f"{page[-1].at.isoformat()}|{page[-1].id}" if len(rows) > limit else None,
+    }
 
 
 if __name__ == "__main__":

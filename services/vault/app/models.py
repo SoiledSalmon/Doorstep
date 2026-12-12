@@ -35,7 +35,7 @@ def generate_uuid():
 class Persona(Base):
     __tablename__ = "personas"
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
-    name = Column(String(80), nullable=False)
+    name = Column(String(80), nullable=True)
     phone = Column(String(20), nullable=True)
     notes = Column(String(500), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -64,6 +64,18 @@ class Consent(Base):
         Index("ix_consents_persona_id", "persona_id"),
         Index("ix_consents_unit_ref", "unit_ref"),
     )
+
+
+class ConsentAudit(Base):
+    __tablename__ = "consent_audit"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
+    kind = Column(String(30), nullable=False)
+    actor_kind = Column(String(30), nullable=False)
+    actor_id = Column(UUID(as_uuid=True), nullable=False)
+    unit_ref = Column(UUID(as_uuid=True), nullable=False)
+    persona_ref = Column(UUID(as_uuid=True), nullable=False)
+    scopes = Column(JSONB, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class DisclosureAudit(Base):

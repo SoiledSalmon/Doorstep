@@ -1,18 +1,26 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Header
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Header, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
+from pathlib import Path
+from uuid import uuid5
 import uuid
 import hashlib
 import os
 import shutil
+from io import BytesIO
+from PIL import Image, ImageOps, UnidentifiedImageError
+from app.errors import error_response
 from datetime import datetime, timezone
 
 from app.database import get_registry_db
-from app.security import get_current_account, require_staff
+from app.security import get_current_account, require_reviewer, require_staff
+from app.registry_edits import lock_cursor, log_entities
+from app.registry_query import can_view
 from app.devices import verify_device_not_revoked
-from app.models import Photo, Structure, Device, Account
+from app.models import AuditLog, Grievance, Photo, ResidentBinding, Structure, Device, Account
+from app.residents import authenticated_reporter
 
 router = APIRouter(prefix="/photos", tags=["photos"])
 
@@ -144,11 +152,86 @@ async def upload_photo(
     return PhotoUploadResponse(id=str(photo.id), status="uploaded")
 
 
+@router.put("/{photo_id}", status_code=201)
+async def upload_declared_photo(
+    photo_id: uuid.UUID,
+    request: Request,
+    sha256: str = Header(alias="X-Content-Sha256", pattern=r"^[a-f0-9]{64}$"),
+    authorization: str = Header(""),
+    db: AsyncSession = Depends(get_registry_db),
+):
+    actor = await authenticated_reporter(db, authorization)
+    photo = await db.get(Photo, photo_id, with_for_update=True)
+    if not photo:
+        return error_response("PHOTO_NOT_DECLARED", status_code=409)
+    device = await db.get(Device, photo.uploaded_by) if photo.uploaded_by else None
+    if isinstance(actor, Device):
+        report = await db.scalar(select(Grievance).where(Grievance.source_device_id == actor.id,
+                                 Grievance.photo_ids.contains([str(photo_id)])))
+        binding = (report.report_info or {}).get("unitId") if report else None
+        authorized = bool(binding and await db.scalar(select(ResidentBinding.id).where(
+            ResidentBinding.device_id == actor.id, ResidentBinding.unit_id == uuid.UUID(binding),
+            ResidentBinding.status == "active").limit(1)))
+    else:
+        authorized = bool(device and device.account_id == actor.id)
+        if not authorized:
+            authorized = bool(await db.scalar(select(Grievance.id).where(
+                Grievance.source_account_id == actor.id, Grievance.photo_ids.contains([str(photo_id)])).limit(1)))
+    if not authorized:
+        return error_response("PHOTO_NOT_DECLARED", status_code=409)
+    if device and device.revoked:
+        return error_response("DEVICE_REVOKED", status_code=403)
+    return await store_declared_jpeg(db, photo, request, sha256)
+
+
+async def store_declared_jpeg(db, photo, request, sha256):
+    if photo.deleted_at:
+        return error_response("PHOTO_REMOVED", status_code=410)
+    if request.headers.get("Content-Type", "").split(";")[0].strip().lower() != "image/jpeg":
+        return error_response("UNSUPPORTED_MEDIA_TYPE", status_code=415)
+
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_PHOTO_SIZE:
+            return error_response("PHOTO_TOO_LARGE", status_code=413)
+        content.extend(chunk)
+    if len(content) != photo.size_bytes or sha256 != photo.sha256 or hashlib.sha256(content).hexdigest() != sha256:
+        return error_response("PHOTO_ID_CONFLICT", status_code=409)
+    if photo.uploaded_at:
+        return Response(status_code=200)
+
+    try:
+        with Image.open(BytesIO(content), formats=["JPEG"]) as source:
+            if source.width * source.height > 24_000_000:
+                return error_response("PHOTO_TOO_LARGE", status_code=413)
+            oriented = ImageOps.exif_transpose(source).convert("RGB")
+            # Re-encode only pixels so neither EXIF nor other source metadata is carried forward.
+            image = Image.new("RGB", oriented.size)
+            image.paste(oriented)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        return error_response("UNSUPPORTED_MEDIA_TYPE", status_code=415)
+
+    original_path = os.path.join(PHOTO_DIR, "originals", f"{photo.id}.jpg")
+    thumbnail_path = os.path.join(PHOTO_DIR, "thumbnails", f"{photo.id}.jpg")
+    os.makedirs(os.path.dirname(original_path), exist_ok=True)
+    os.makedirs(os.path.dirname(thumbnail_path), exist_ok=True)
+    image.save(original_path, "JPEG", quality=90)
+    image.thumbnail((360, 360))
+    image.save(thumbnail_path, "JPEG", quality=85)
+    photo.original_path = original_path
+    photo.thumbnail_path = thumbnail_path
+    photo.uploaded_at = func.now()
+    await db.commit()
+    return Response(status_code=201)
+
+
 @router.get("/{photo_id}")
 async def get_photo(
     photo_id: str,
-    thumbnail: bool = False,
+    thumbnail: bool | None = None,
+    variant: str = "thumbnail",
     db: AsyncSession = Depends(get_registry_db),
+    account: Account = Depends(require_staff),
 ):
     """Get photo (original or thumbnail)."""
     from fastapi.responses import FileResponse
@@ -157,36 +240,64 @@ async def get_photo(
     result = await db.execute(select(Photo).where(Photo.id == photo_uuid))
     photo = result.scalar_one_or_none()
 
-    if not photo or photo.deleted_at:
+    if not photo:
         raise HTTPException(status_code=404, detail="Photo not found")
+    structure = await db.get(Structure, photo.structure_id)
+    if not structure or not await can_view(db, account, structure.zone_id):
+        raise HTTPException(status_code=404, detail="Photo not found")
+    if photo.deleted_at:
+        return error_response("PHOTO_REMOVED", status_code=410)
 
-    path = photo.thumbnail_path if thumbnail else photo.original_path
+    use_thumbnail = thumbnail if thumbnail is not None else variant == "thumbnail"
+    path = photo.thumbnail_path if use_thumbnail else photo.original_path
     if not path or not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Photo file not found")
 
     return FileResponse(path, media_type=photo.content_type)
 
 
-@router.delete("/{photo_id}", response_model=PhotoDeleteResponse)
-async def delete_photo(
-    photo_id: str,
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_staff),
-):
-    """Delete photo (GP-07: reviewers can flag for removal)."""
-    photo_uuid = uuid.UUID(photo_id)
-    result = await db.execute(select(Photo).where(Photo.id == photo_uuid))
-    photo = result.scalar_one_or_none()
+PhotoReason = Literal["face", "person", "private_interior", "other"]
 
-    if not photo:
-        raise HTTPException(status_code=404, detail="Photo not found")
 
-    # Soft delete
-    photo.deleted_at = func.now()
+class FlagRequest(BaseModel):
+    reason: PhotoReason
+
+
+@router.post("/{photo_id}/flags", status_code=201)
+async def flag_photo(photo_id: uuid.UUID, body: FlagRequest, intent: uuid.UUID = Header(alias="Idempotency-Key"),
+                     db: AsyncSession = Depends(get_registry_db), account: Account = Depends(require_staff)):
+    photo = await db.get(Photo, photo_id, with_for_update=True)
+    if not photo or photo.deleted_at:
+        raise HTTPException(404)
+    structure = await db.get(Structure, photo.structure_id)
+    if not structure or not await can_view(db, account, structure.zone_id):
+        raise HTTPException(404)
+    key = uuid5(account.id, f"flag-photo:{photo_id}:{intent}")
+    existing = await db.get(AuditLog, key)
+    if existing and existing.details["reason"] != body.reason:
+        return error_response("IDEMPOTENCY_KEY_REUSED", status_code=422)
+    if not existing:
+        db.add(AuditLog(id=key, account_id=account.id, action="photo.flagged", target_type="photo",
+                        target_id=photo.id, details={"reason": body.reason}))
     await db.commit()
+    return {"status": "flagged"}
 
-    return PhotoDeleteResponse(id=str(photo.id), status="deleted")
 
-
-# Import Account for the delete endpoint
-from app.models import Account
+@router.delete("/{photo_id}", status_code=204)
+async def delete_photo(photo_id: uuid.UUID, reason: PhotoReason, db: AsyncSession = Depends(get_registry_db),
+                       account: Account = Depends(require_reviewer)):
+    await lock_cursor(db)
+    photo = await db.get(Photo, photo_id, with_for_update=True)
+    if not photo:
+        raise HTTPException(404)
+    if not photo.deleted_at:
+        photo.deleted_at = datetime.now(timezone.utc)
+        structure = await db.get(Structure, photo.structure_id)
+        await log_entities(db, structure.zone_id, account.id, [("photos", photo.id, "DELETE")])
+        db.add(AuditLog(account_id=account.id, action="photo.removed", target_type="photo",
+                        target_id=photo.id, details={"reason": reason}))
+    await db.commit()
+    # Keep the tombstone if a disk error interrupts cleanup, so a retry can finish safely.
+    for folder in ("originals", "thumbnails"):
+        (Path(PHOTO_DIR) / folder / (str(photo_id) + ".jpg")).unlink(missing_ok=True)
+    return Response(status_code=204)

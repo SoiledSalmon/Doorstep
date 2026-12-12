@@ -1,312 +1,251 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from pydantic import BaseModel, Field
-from typing import Optional, List
-import uuid
+"""Versioned graph builder, review endpoints, and worker entry point."""
 from datetime import datetime, timezone
+from typing import Literal
+from uuid import UUID
 
-from app.database import get_registry_db
-from app.security import get_current_account, require_reviewer
-from app.models import GraphVersion, Zone, Structure, Entrance, AccessPoint, Account
-from app.errors import ErrorCode
+import networkx as nx
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import RegistrySessionLocal, get_registry_db
+from app.errors import error_response
+from app.live import append_event
+from app.models import AccessPoint, Account, AccountRole, AuditLog, Entrance, GraphVersion, Structure, Trace, Zone
+from app.security import require_reviewer, require_role
+from app.walk_graph import build_trace_graph, snap
 
 router = APIRouter(prefix="/graph", tags=["graph"])
+require_graph_view = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
 
 
-class GraphStatusResponse(BaseModel):
-    id: str
-    zoneId: str
-    status: str
-    versionNumber: int
-    traceCount: int
-    newTracesSinceLast: int
-    publishedAt: Optional[str]
-    metrics: Optional[dict]
+class BuildRequest(BaseModel):
+    zoneId: UUID
+    mode: Literal["build", "copy"]
+    baseVersionId: UUID | None = None
 
 
-class GraphBuildResponse(BaseModel):
-    id: str
-    status: str
-    traceCount: int
-    newTracesSinceLast: int
-    metrics: dict
+class EdgeRemoval(BaseModel):
+    edgeIds: list[str] = Field(min_length=1)
+    reason: str = Field(min_length=1, max_length=300)
 
 
-class SnapResponse(BaseModel):
-    entranceId: str
-    nodeId: Optional[str]
-    distance: Optional[float]
-    status: str  # snapped, outside_network
+class PublishRequest(BaseModel):
+    confirmNewlyUnroutable: list[UUID] = Field(default_factory=list)
 
 
-@router.get("/status", response_model=GraphStatusResponse)
-async def get_graph_status(
-    zone_id: str = Query(...),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Get current graph status for a zone."""
-    result = await db.execute(
-        select(GraphVersion)
-        .where(GraphVersion.zone_id == uuid.UUID(zone_id))
-        .order_by(GraphVersion.version_number.desc())
-        .limit(1)
-    )
-    graph = result.scalar_one_or_none()
+def summary(graph):
+    metrics = graph.metrics or {}
+    return {
+        "id": graph.id, "zoneId": graph.zone_id, "number": graph.version_number, "status": graph.status,
+        "baseVersionId": graph.base_version_id, "traceCount": graph.trace_count, "createdAt": graph.created_at,
+        "publishedAt": graph.published_at, "removedEdgeIds": graph.removed_edge_ids,
+        "failureReason": graph.failure_reason, "metrics": metrics,
+        "fixesUsed": metrics.get("fixesUsed", 0),
+        "fixesFilteredLowAccuracy": metrics.get("fixesFilteredLowAccuracy", 0),
+        **({"createdBy": {"kind": "account", "id": graph.created_by}} if graph.created_by else {}),
+    }
 
+
+async def require_version(db, version_id, *, lock=False):
+    graph = await db.get(GraphVersion, version_id, with_for_update=lock)
     if not graph:
-        return GraphStatusResponse(
-            id="",
-            zoneId=zone_id,
-            status="none",
-            versionNumber=0,
-            traceCount=0,
-            newTracesSinceLast=0,
-            publishedAt=None,
-            metrics=None,
-        )
-
-    return GraphStatusResponse(
-        id=str(graph.id),
-        zoneId=str(graph.zone_id),
-        status=graph.status,
-        versionNumber=graph.version_number,
-        traceCount=graph.trace_count,
-        newTracesSinceLast=graph.new_traces_since_last,
-        publishedAt=graph.published_at.isoformat() if graph.published_at else None,
-        metrics=graph.metrics,
-    )
+        raise HTTPException(status_code=404, detail="Graph not found")
+    return graph
 
 
-@router.post("/build", response_model=GraphBuildResponse)
-async def build_graph(
-    zone_id: str = Query(...),
-    db: AsyncSession = Depends(get_registry_db),
+def network_for(edges):
+    network = nx.Graph()
+    for edge in edges.values():
+        network.add_edge(edge["source"], edge["target"], weight=edge["weight"])
+    return network
+
+
+def routable_entrances(graph):
+    network = network_for(graph.edges)
+    reachable = set()
+    for value in graph.access_point_snaps.values():
+        node = value.get("nodeId")
+        if node in network and node not in reachable:
+            reachable.update(nx.node_connected_component(network, node))
+    return {UUID(key) for key, value in graph.entrance_snaps.items() if value.get("nodeId") in reachable}
+
+
+async def recompute_snaps(db, graph):
+    network = network_for(graph.edges)
+    entrances = (await db.scalars(select(Entrance).join(Structure).where(Structure.zone_id == graph.zone_id))).all()
+    gates = (await db.scalars(select(AccessPoint).where(AccessPoint.zone_id == graph.zone_id, AccessPoint.archived_at.is_(None)))).all()
+    connected = {node: coordinates for node, coordinates in graph.nodes.items() if node in network}
+    graph.entrance_snaps = {str(value.id): snap(connected, value.location) for value in entrances}
+    graph.access_point_snaps = {str(value.id): snap(connected, value.location) for value in gates}
+    graph.metrics = {
+        **(graph.metrics or {}), "nodeCount": len(connected), "edgeCount": len(graph.edges),
+        "components": nx.number_connected_components(network), "routableEntrances": len(routable_entrances(graph)),
+    }
+
+
+async def process_pending_graph():
+    async with RegistrySessionLocal.begin() as db:
+        graph = await db.scalar(select(GraphVersion).where(GraphVersion.status == "building")
+                                .order_by(GraphVersion.created_at).limit(1).with_for_update(skip_locked=True))
+        if graph is None:
+            return
+        try:
+            async with db.begin_nested():
+                zone = await db.get(Zone, graph.zone_id)
+                traces = (await db.scalars(select(Trace).where(Trace.zone_id == graph.zone_id)
+                                           .order_by(Trace.id))).all()
+                graph.nodes, graph.edges, graph.metrics = build_trace_graph(traces, zone.boundary)
+                graph.trace_count = sum(trace.complete and trace.purpose == "walk" for trace in traces)
+                graph.status = "draft" if graph.edges else "failed"
+                graph.failure_reason = None if graph.edges else "No contiguous walkable segments."
+                await recompute_snaps(db, graph)
+        except (ValueError, KeyError, TypeError):
+            await db.refresh(graph)
+            graph.status = "failed"
+            graph.failure_reason = "The walk geometry could not be processed."
+        await append_event(db, "graph.build_finished", {"versionId": str(graph.id), "status": graph.status})
+
+
+@router.get("/status")
+async def status(zone_id: UUID = Query(alias="zoneId"), db: AsyncSession = Depends(get_registry_db),
+                 account: Account = Depends(require_graph_view)):
+    graphs = (await db.scalars(select(GraphVersion).where(GraphVersion.zone_id == zone_id)
+                               .order_by(GraphVersion.version_number.desc()))).all()
+    published = next((g for g in graphs if g.status == "published"), None)
+    draft = next((g for g in graphs if g.status == "draft"), None)
+    latest_build = next((g for g in graphs if g.status in {"draft", "published", "superseded", "failed"}), None)
+    count = select(func.count(Trace.id)).where(Trace.zone_id == zone_id, Trace.complete, Trace.purpose == "walk")
+    if latest_build:
+        count = count.where(Trace.created_at > latest_build.created_at)
+    return {
+        "zoneId": zone_id, "published": summary(published) if published else None,
+        "latestDraft": summary(draft) if draft else None,
+        "newTracesSinceLastBuild": await db.scalar(count),
+        "buildInProgress": any(graph.status == "building" for graph in graphs),
+    }
+
+
+@router.get("/versions")
+async def versions(
+    zone_id: UUID = Query(alias="zoneId"), cursor: int | None = Query(None, ge=1),
+    limit: int = Query(100, ge=1, le=500), db: AsyncSession = Depends(get_registry_db),
     account: Account = Depends(require_reviewer),
 ):
-    """Trigger graph build for a zone (hybrid method: adaptive seeds, map-matched backbone, trace-supported bridges)."""
-    zone_uuid = uuid.UUID(zone_id)
+    query = select(GraphVersion).where(GraphVersion.zone_id == zone_id)
+    if cursor is not None:
+        query = query.where(GraphVersion.version_number < cursor)
+    graphs = (await db.scalars(query.order_by(GraphVersion.version_number.desc()).limit(limit + 1))).all()
+    return {"data": [summary(graph) for graph in graphs[:limit]],
+            "nextCursor": str(graphs[limit - 1].version_number) if len(graphs) > limit else None}
 
-    # Count traces since last build
-    last_graph = await db.execute(
-        select(GraphVersion)
-        .where(GraphVersion.zone_id == zone_uuid)
-        .order_by(GraphVersion.version_number.desc())
-        .limit(1)
-    )
-    last = last_graph.scalar_one_or_none()
 
-    # Get all traces in zone
-    from app.models import Trace, Structure
-    trace_result = await db.execute(
-        select(Trace)
-        .join(Structure)
-        .where(Structure.zone_id == zone_uuid, Trace.accuracy_filtered == True)
-    )
-    traces = trace_result.scalars().all()
-
-    new_traces_count = len(traces)
-    if last:
-        # In production, compare trace IDs to count only new ones
-        new_traces_count = len(traces)  # Simplified
-
-    # Get next version number
-    next_version = (last.version_number + 1) if last else 1
-
-    # TODO: Implement actual hybrid graph build
-    # This would:
-    # 1. Filter traces by accuracy (GP-01)
-    # 2. Adaptive seed placement
-    # 3. Map-matched backbone using OSM footways (ground truth from A2)
-    # 4. Trace-supported bridges
-    # 5. Unsupported-edge suppression
-    # 6. Edge support and provenance tracking
-
-    # Placeholder graph data
-    nodes = {}
-    edges = {}
-    entrance_snaps = {}
-    access_point_snaps = {}
-
-    # Snap entrances and access points
-    entrance_result = await db.execute(
-        select(Entrance).join(Structure).where(Structure.zone_id == zone_uuid)
-    )
-    for entrance in entrance_result.scalars().all():
-        # In production, snap to nearest graph node
-        entrance_snaps[str(entrance.id)] = {
-            "nodeId": f"node_{entrance.id}",
-            "distance": 2.5,  # meters
-        }
-
-    ap_result = await db.execute(select(AccessPoint).where(AccessPoint.zone_id == zone_uuid))
-    for ap in ap_result.scalars().all():
-        access_point_snaps[str(ap.id)] = {
-            "nodeId": f"node_{ap.id}",
-            "distance": 1.0,
-        }
-
-    graph = GraphVersion(
-        zone_id=zone_uuid,
-        status="draft",
-        version_number=next_version,
-        nodes=nodes,
-        edges=edges,
-        entrance_snaps=entrance_snaps,
-        access_point_snaps=access_point_snaps,
-        trace_count=len(traces),
-        new_traces_since_last=new_traces_count,
-        metrics={
-            "nodes": len(nodes),
-            "edges": len(edges),
-            "avg_degree": 0,
-            "components": 1,
-        },
-        created_by=account.id,
-    )
+@router.post("/versions", status_code=202)
+async def new_version(request: BuildRequest, db: AsyncSession = Depends(get_registry_db),
+                      account: Account = Depends(require_reviewer)):
+    if not await db.get(Zone, request.zoneId, with_for_update=True):
+        raise HTTPException(status_code=404, detail="Zone not found")
+    existing = await db.scalar(select(GraphVersion.id).where(
+        GraphVersion.zone_id == request.zoneId, GraphVersion.status == "building",
+    ).limit(1))
+    if existing:
+        return error_response("GRAPH_BUILD_IN_PROGRESS", status_code=409)
+    last = await db.scalar(select(func.max(GraphVersion.version_number)).where(GraphVersion.zone_id == request.zoneId))
+    graph = GraphVersion(zone_id=request.zoneId, version_number=(last or 0) + 1, status="building",
+                         created_by=account.id, nodes={}, edges={}, entrance_snaps={}, access_point_snaps={})
+    if request.mode == "copy":
+        if request.baseVersionId is None:
+            return error_response("VALIDATION_ERROR", status_code=422)
+        base = await require_version(db, request.baseVersionId)
+        if base.zone_id != request.zoneId or base.status not in {"draft", "published", "superseded"}:
+            return error_response("GRAPH_NOT_DRAFT", status_code=409)
+        graph.status = "draft"
+        graph.base_version_id = base.id
+        graph.nodes, graph.edges, graph.trace_count = base.nodes, base.edges, base.trace_count
+        graph.metrics = base.metrics
+        graph.removed_edge_ids = list(base.removed_edge_ids)
+        await recompute_snaps(db, graph)
     db.add(graph)
     await db.commit()
-
-    return GraphBuildResponse(
-        id=str(graph.id),
-        status="draft",
-        traceCount=len(traces),
-        newTracesSinceLast=new_traces_count,
-        metrics=graph.metrics,
-    )
+    return summary(graph)
 
 
-@router.get("/snaps")
-async def get_snaps(
-    zone_id: str = Query(...),
-    graph_id: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Get entrance and access point snaps for a graph version."""
-    zone_uuid = uuid.UUID(zone_id)
-
-    if graph_id:
-        graph_uuid = uuid.UUID(graph_id)
-        result = await db.execute(select(GraphVersion).where(GraphVersion.id == graph_uuid))
-    else:
-        result = await db.execute(
-            select(GraphVersion)
-            .where(GraphVersion.zone_id == zone_uuid)
-            .order_by(GraphVersion.version_number.desc())
-            .limit(1)
-        )
-    graph = result.scalar_one_or_none()
-
-    if not graph:
-        raise HTTPException(status_code=404, detail="Graph not found")
-
-    return {
-        "graphId": str(graph.id),
-        "entranceSnaps": graph.entrance_snaps,
-        "accessPointSnaps": graph.access_point_snaps,
-    }
+@router.get("/versions/{version_id}")
+async def get_version(version_id: UUID, db: AsyncSession = Depends(get_registry_db),
+                      account: Account = Depends(require_reviewer)):
+    return summary(await require_version(db, version_id))
 
 
-@router.get("/{graph_id}/edges")
-async def get_graph_edges(
-    graph_id: str,
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Get edges of a graph version with support and provenance."""
-    graph_uuid = uuid.UUID(graph_id)
-    result = await db.execute(select(GraphVersion).where(GraphVersion.id == graph_uuid))
-    graph = result.scalar_one_or_none()
-
-    if not graph:
-        raise HTTPException(status_code=404, detail="Graph not found")
-
-    return {
-        "graphId": str(graph.id),
-        "nodes": graph.nodes,
-        "edges": graph.edges,
-    }
+@router.get("/versions/{version_id}/edges")
+async def get_edges(version_id: UUID, db: AsyncSession = Depends(get_registry_db),
+                    account: Account = Depends(require_graph_view)):
+    graph = await require_version(db, version_id)
+    features = []
+    for edge_id, edge in graph.edges.items():
+        a, b = graph.nodes[edge["source"]], graph.nodes[edge["target"]]
+        features.append({
+            "type": "Feature", "id": edge_id,
+            "geometry": {"type": "LineString", "coordinates": [[a["lon"], a["lat"]], [b["lon"], b["lat"]]]},
+            "properties": {"lengthM": edge["weight"], "supportCount": len(edge.get("traceIds", [])),
+                           "provenance": "trace_backbone"},
+        })
+    return JSONResponse({"type": "FeatureCollection", "features": features}, media_type="application/geo+json")
 
 
-@router.post("/{graph_id}/remove-edge")
-async def remove_edge(
-    graph_id: str,
-    edge_id: str = Query(...),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Remove an edge from a draft graph (GR-08)."""
-    graph_uuid = uuid.UUID(graph_id)
-    result = await db.execute(select(GraphVersion).where(GraphVersion.id == graph_uuid))
-    graph = result.scalar_one_or_none()
+@router.get("/versions/{version_id}/snaps")
+async def get_snaps(version_id: UUID, db: AsyncSession = Depends(get_registry_db),
+                    account: Account = Depends(require_reviewer)):
+    graph = await require_version(db, version_id)
+    reachable = routable_entrances(graph)
+    return [
+        {"targetType": kind, "targetId": key, "nodeId": value.get("nodeId"),
+         "distanceM": value.get("distance"), "routable": UUID(key) in reachable if kind == "entrance" else bool(value.get("nodeId"))}
+        for kind, values in (("entrance", graph.entrance_snaps), ("access_point", graph.access_point_snaps))
+        for key, value in values.items()
+    ]
 
-    if not graph:
-        raise HTTPException(status_code=404, detail="Graph not found")
 
+@router.post("/versions/{version_id}/edge-removals")
+async def remove_edges(version_id: UUID, request: EdgeRemoval, db: AsyncSession = Depends(get_registry_db),
+                       account: Account = Depends(require_reviewer)):
+    graph = await require_version(db, version_id, lock=True)
     if graph.status != "draft":
-        raise HTTPException(status_code=422, detail="Can only remove edges from draft graphs")
-
-    if edge_id not in graph.edges:
-        raise HTTPException(status_code=404, detail="Edge not found")
-
-    # Copy to new draft
-    new_graph = GraphVersion(
-        zone_id=graph.zone_id,
-        status="draft",
-        version_number=graph.version_number + 1,
-        nodes=graph.nodes,
-        edges={k: v for k, v in graph.edges.items() if k != edge_id},
-        entrance_snaps=graph.entrance_snaps,
-        access_point_snaps=graph.access_point_snaps,
-        trace_count=graph.trace_count,
-        new_traces_since_last=0,
-        created_by=account.id,
-    )
-    db.add(new_graph)
+        return error_response("GRAPH_NOT_DRAFT", status_code=409)
+    removed = set(request.edgeIds)
+    if not removed <= graph.edges.keys():
+        return error_response("NOT_FOUND", status_code=404)
+    graph.edges = {key: edge for key, edge in graph.edges.items() if key not in removed}
+    graph.removed_edge_ids = sorted(set(graph.removed_edge_ids) | removed)
+    await recompute_snaps(db, graph)
+    db.add(AuditLog(account_id=account.id, action="graph.remove_edges", target_type="graph_version",
+                    target_id=graph.id, details={"edgeIds": sorted(removed), "reason": request.reason}))
     await db.commit()
+    return summary(graph)
 
-    return {"status": "removed", "newGraphId": str(new_graph.id)}
 
-
-@router.post("/{graph_id}/publish")
-async def publish_graph(
-    graph_id: str,
-    confirm_unroutable: bool = Query(False),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Publish a draft graph (GR-05: requires confirming newly unroutable entrances)."""
-    graph_uuid = uuid.UUID(graph_id)
-    result = await db.execute(select(GraphVersion).where(GraphVersion.id == graph_uuid))
-    graph = result.scalar_one_or_none()
-
-    if not graph:
-        raise HTTPException(status_code=404, detail="Graph not found")
-
+@router.post("/versions/{version_id}/publish")
+async def publish(version_id: UUID, request: PublishRequest, db: AsyncSession = Depends(get_registry_db),
+                  account: Account = Depends(require_reviewer)):
+    graph = await require_version(db, version_id)
+    await db.get(Zone, graph.zone_id, with_for_update=True)
+    await db.refresh(graph, with_for_update=True)
     if graph.status != "draft":
-        raise HTTPException(status_code=422, detail="Only draft graphs can be published")
-
-    # Check for newly unroutable entrances
-    # In production, compare with previous published graph
-    newly_unroutable = []  # Would list entrance IDs that became unroutable
-
-    if newly_unroutable and not confirm_unroutable:
-        raise HTTPException(
-            status_code=422,
-            detail="Publishing would make entrances unroutable. Confirm with confirm_unroutable=true",
-        )
-
-    # Mark previous published as superseded
-    await db.execute(
-        GraphVersion.__table__.update()
-        .where(GraphVersion.zone_id == graph.zone_id, GraphVersion.status == "published")
-        .values(status="superseded")
-    )
-
+        return error_response("GRAPH_NOT_DRAFT", status_code=409)
+    previous = await db.scalar(select(GraphVersion).where(
+        GraphVersion.zone_id == graph.zone_id, GraphVersion.status == "published",
+    ).with_for_update())
+    if previous:
+        lost = routable_entrances(previous) - routable_entrances(graph)
+        if lost != set(request.confirmNewlyUnroutable):
+            return error_response("PUBLISH_NEEDS_CONFIRMATION",
+                                  details={"newlyUnroutable": sorted(str(item) for item in lost)}, status_code=409)
+        previous.status = "superseded"
     graph.status = "published"
-    graph.published_at = func.now()
+    graph.published_at = datetime.now(timezone.utc)
+    db.add(AuditLog(account_id=account.id, action="graph.publish", target_type="graph_version",
+                    target_id=graph.id, details={}))
+    await append_event(db, "graph.published", {"versionId": str(graph.id), "status": "published"})
     await db.commit()
-
-    return {"status": "published", "graphId": str(graph.id), "newlyUnroutable": newly_unroutable}
+    return summary(graph)

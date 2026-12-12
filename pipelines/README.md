@@ -1,6 +1,6 @@
 # pipelines: Doorstep batch data scripts
 
-Python scripts that run outside the API. Status: **not started**.
+Python scripts that run outside the API.
 
 | Script area | What it does | Owner | Plan |
 |---|---|---|---|
@@ -14,3 +14,7 @@ Rules: pipelines only **raise candidates or tasks**; they never assign codes, re
 verified records. Imports go through the API so they stay atomic and idempotent.
 
 Plans: [Person B](../docs/plans/person-b-services.md), [Person A](../docs/plans/person-a-clients.md) (A2).
+
+## Imagery measurements
+
+`prepare_imagery_run.py` accepts a JSON export of measurements for one zone with `zoneId`, `runKey`, `baselineYears`, `earlier`, `recent` and `cells`. Each scene window includes an ISO date interval and a `sceneCount`. Each cell has a GeoJSON polygon and any available `baselineCounts`, `earlierBuiltFraction` and `recentBuiltFraction`. Pass the resulting JSON to the authenticated `POST /imagery/runs` endpoint. The API validates the entire batch, ranks two-signal candidates first and attaches overlapping signals to open tasks. Live scene acquisition requires an Earth Engine project and an authoritative zone.

@@ -24,33 +24,8 @@ RegistrySessionLocal = async_sessionmaker(
     autoflush=False,
 )
 
-# Vault DB engine (for when API needs to talk to vault DB directly - rarely)
-vault_engine = create_async_engine(
-    settings.vault_db_url,
-    echo=False,
-    pool_pre_ping=True,
-    pool_size=5,
-    max_overflow=10,
-)
-
-VaultSessionLocal = async_sessionmaker(
-    vault_engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-    autoflush=False,
-)
-
-
 async def get_registry_db() -> AsyncSession:
     async with RegistrySessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
-
-
-async def get_vault_db() -> AsyncSession:
-    async with VaultSessionLocal() as session:
         try:
             yield session
         finally:
@@ -65,4 +40,3 @@ async def init_db():
 
 async def close_db():
     await registry_engine.dispose()
-    await vault_engine.dispose()

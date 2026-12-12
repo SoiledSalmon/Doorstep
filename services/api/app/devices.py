@@ -1,12 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Header
+from fastapi import APIRouter, Depends, HTTPException, status, Header, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from datetime import datetime, timezone
+from sqlalchemy.dialects.postgresql import insert
 from pydantic import BaseModel, Field
 from typing import Optional, List
 import uuid
 
 from app.database import get_registry_db
-from app.security import get_current_account, require_admin, require_staff, AccountRole
+from app.security import get_current_account, require_admin, require_mapper, require_staff, AccountRole
 from app.models import Device, DeviceKind, Account, AuditLog
 from app.errors import error_response, ErrorCode
 
@@ -14,7 +16,7 @@ router = APIRouter(prefix="/devices", tags=["devices"])
 
 
 class DeviceRegisterRequest(BaseModel):
-    deviceId: str = Field(..., description="Client-generated device UUID")
+    deviceId: uuid.UUID = Field(..., description="Client-generated device UUID")
     label: str = Field(..., max_length=60)
     appVersion: Optional[str] = None
 
@@ -25,6 +27,9 @@ class DeviceRegisterResponse(BaseModel):
     kind: str
     revoked: bool
     createdAt: str
+    registeredAt: str
+    status: str
+    accountId: str | None = None
 
 
 class DeviceListResponse(BaseModel):
@@ -36,60 +41,39 @@ class DeviceRevokeRequest(BaseModel):
     deviceId: str
 
 
+def device_response(device):
+    return DeviceRegisterResponse(
+        id=str(device.id), label=device.label, kind=device.kind.value, revoked=device.revoked,
+        status="revoked" if device.revoked else "active", createdAt=device.created_at.isoformat(),
+        registeredAt=device.created_at.isoformat(), accountId=str(device.account_id) if device.account_id else None,
+    )
+
+
 @router.post("", response_model=DeviceRegisterResponse, status_code=201)
 async def register_device(
     request: DeviceRegisterRequest,
+    response: Response,
     db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_staff),
+    account: Account = Depends(require_mapper),
 ):
-    """Register the mapper's phone (client-generated device ID); idempotent on deviceId."""
-    device_id = uuid.UUID(request.deviceId)
-
-    # Check if device already exists (idempotent)
-    result = await db.execute(select(Device).where(Device.id == device_id))
-    existing = result.scalar_one_or_none()
-
-    if existing:
-        # Update label if provided
-        if request.label:
-            existing.label = request.label
-        if request.appVersion:
-            # Could store app version in a separate field
-            pass
-        await db.commit()
-        await db.refresh(existing)
-        device = existing
-    else:
-        # Determine kind from account role
-        kind = DeviceKind.mapper if account.role in (AccountRole.admin, AccountRole.mapper) else DeviceKind.resident
-        device = Device(
-            id=device_id,
-            account_id=account.id,
-            label=request.label,
-            kind=kind,
-        )
-        db.add(device)
-        await db.commit()
-        await db.refresh(device)
-
-    # Audit log
-    audit = AuditLog(
-        account_id=account.id,
-        action="device.register",
-        target_type="device",
-        target_id=device.id,
-        details={"label": device.label, "kind": device.kind.value},
+    """Register one device UUID to one mapper account."""
+    created = await db.scalar(
+        insert(Device).values(id=request.deviceId, account_id=account.id, label=request.label, kind=DeviceKind.mapper)
+        .on_conflict_do_nothing(index_elements=[Device.id]).returning(Device)
     )
-    db.add(audit)
+    if created is None:
+        device = await db.get(Device, request.deviceId)
+        if device.account_id != account.id or device.kind != DeviceKind.mapper:
+            return error_response("DEVICE_OWNED_BY_OTHER", status_code=409)
+        response.status_code = 200
+        return device_response(device)
+
+    db.add(AuditLog(
+        account_id=account.id, action="device.register", target_type="device", target_id=created.id,
+        details={"label": created.label, "kind": created.kind.value},
+    ))
     await db.commit()
-
-    return DeviceRegisterResponse(
-        id=str(device.id),
-        label=device.label,
-        kind=device.kind.value,
-        revoked=device.revoked,
-        createdAt=device.created_at.isoformat(),
-    )
+    return device_response(created)
 
 
 @router.get("", response_model=DeviceListResponse)
@@ -125,60 +109,42 @@ async def list_devices(
         next_cursor = None
 
     return DeviceListResponse(
-        data=[
-            DeviceRegisterResponse(
-                id=str(d.id),
-                label=d.label,
-                kind=d.kind.value,
-                revoked=d.revoked,
-                createdAt=d.created_at.isoformat(),
-            )
-            for d in devices
-        ],
+        data=[device_response(device) for device in devices],
         nextCursor=next_cursor,
     )
 
 
-@router.post("/revoke")
-async def revoke_device(
-    request: DeviceRevokeRequest,
-    x_device_id: Optional[str] = Header(None, alias="X-Device-Id"),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_admin),
-):
-    """Revoke a device (records last pending counts in audit)."""
-    device_id = uuid.UUID(request.deviceId)
-
-    result = await db.execute(select(Device).where(Device.id == device_id))
-    device = result.scalar_one_or_none()
-
+async def revoke_and_audit(db, device_id, account):
+    device = await db.get(Device, device_id, with_for_update=True)
     if not device:
-        raise HTTPException(status_code=404, detail="Device not found")
-
-    # Record pending counts before revoking
-    pending_ops = device.pending_ops_count
-    pending_photos = device.pending_photos_count
-
-    device.revoked = True
-    device.revoked_at = func.now()
-
-    # Audit log with at-risk counts (PV-06)
-    audit = AuditLog(
-        account_id=account.id,
-        action="device.revoke",
-        target_type="device",
-        target_id=device.id,
-        details={
-            "label": device.label,
-            "pendingOpsCount": pending_ops,
-            "pendingPhotosCount": pending_photos,
-            "revokedBy": account.username,
-        },
-    )
-    db.add(audit)
+        raise HTTPException(404)
+    counts = {"pendingOps": device.pending_ops_count, "pendingPhotos": device.pending_photos_count,
+              "pendingConsents": device.pending_consents_count}
+    if device.pending_reported_at:
+        counts["reportedAt"] = device.pending_reported_at
+    if not device.revoked:
+        device.revoked = True
+        device.revoked_at = datetime.now(timezone.utc)
+        db.add(AuditLog(account_id=account.id, action="device.revoke", target_type="device", target_id=device.id,
+                        details={"pendingOpsCount": counts["pendingOps"], "pendingPhotosCount": counts["pendingPhotos"],
+                                 "pendingConsentsCount": counts["pendingConsents"]}))
+    result = {"device": device_response(device), "atRisk": counts}
     await db.commit()
+    return result
 
-    return {"status": "revoked", "pendingOpsCount": pending_ops, "pendingPhotosCount": pending_photos}
+
+@router.post("/{device_id}/revoke")
+async def revoke_device(device_id: uuid.UUID, intent: uuid.UUID = Header(alias="Idempotency-Key"),
+                        db: AsyncSession = Depends(get_registry_db), account: Account = Depends(require_admin)):
+    return await revoke_and_audit(db, device_id, account)
+
+
+@router.post("/revoke", include_in_schema=False)
+async def revoke_legacy(request: DeviceRevokeRequest, db: AsyncSession = Depends(get_registry_db),
+                        account: Account = Depends(require_admin)):
+    result = await revoke_and_audit(db, uuid.UUID(request.deviceId), account)
+    counts = result["atRisk"]
+    return {"status": "revoked", "pendingOpsCount": counts["pendingOps"], "pendingPhotosCount": counts["pendingPhotos"]}
 
 
 # X-Device-Id check middleware would be applied globally

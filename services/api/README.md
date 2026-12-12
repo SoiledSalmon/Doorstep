@@ -39,3 +39,20 @@ docker compose logs -f api    # Follow API logs
 - `GET /me` — Current account
 - `GET /admin/public-address` — Current public tunnel address
 - `POST /admin/demo-reset` — Demo reset (admin only)
+
+## Disposable integration stack
+
+Use a distinct Compose project name and unused local ports. The API and vault
+apply their Alembic histories before serving. Use fresh volumes for this
+checkpoint. For older databases initialized through the ORM, first back up and
+compare the existing schema on an isolated copy before recording an Alembic
+baseline.
+
+Build the client worktree's console and set `DOORSTEP_CONSOLE_DIST` to its
+absolute `apps/console/dist` path if using separate worktrees. The console and
+public pages default to localhost:8080. The core API is under `/api/v1`.
+
+After the containers are up, run `docker compose exec -T api python -m app.seed_loader`
+and `docker compose exec -T vault python -m app.seed_loader` in the intended
+project to load the synthetic fixtures. Apply the same Compose project options
+to subsequent commands.

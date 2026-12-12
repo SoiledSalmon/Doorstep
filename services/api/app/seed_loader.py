@@ -13,14 +13,14 @@ from sqlalchemy import select, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database import RegistrySessionLocal, init_db
+from app.database import RegistrySessionLocal
 from app.models import (
-    Account, AccountRole, Device, DeviceKind, Zone, AccessPoint,
+    Account, AccountRole, AccountZone, Device, DeviceKind, Zone, AccessPoint,
     Structure, StructureStatus, Entrance, Unit, ServiceRecord,
     Trace, Photo, DuplicateCandidate, DuplicateDecision, RetiredCode,
     SyncOperation, ChangeLog, AuditLog, GraphVersion,
     Incident, IncidentStatus, IncidentTimeline, IncidentLock, LockStatus,
-    LocationShareToken, ResponderToken, ResponderOutcome, ResponderOutcome as ResponderOutcomeEnum,
+    LocationShareToken, ResponderToken, ResponderOutcomeRecord,
     ClaimCode, ResidentBinding, Task, TaskPriority, TaskStatus,
     Grievance, GrievanceStatus, ImageryRun, ImageryRunStatus,
     LiveEvent, IdempotencyKey,
@@ -44,7 +44,6 @@ async def load_seed(include_field_capture: bool = False):
         # Load seed files
         seed_dir = Path("/app/fixtures/seed")
         registry_file = seed_dir / "registry.json"
-        vault_file = seed_dir / "vault.json"
 
         if not registry_file.exists():
             print(f"Seed file not found: {registry_file}")
@@ -143,6 +142,13 @@ async def load_seed(include_field_capture: bool = False):
 
         await db.flush()
 
+        db.add_all([
+            AccountZone(account_id=uuid.UUID(account["id"]), zone_id=uuid.UUID(zone["id"]))
+            for account in registry_data.get("accounts", [])
+            if account["role"] == "mapper"
+            for zone in registry_data.get("zones", [])
+        ])
+
         print("Loading service records...")
         for svc_data in registry_data.get("serviceRecords", []):
             # Get unit to derive structure_id
@@ -237,7 +243,7 @@ async def clear_field_capture(db: AsyncSession):
     await db.execute(delete(ImageryRun))
     await db.execute(delete(IncidentTimeline))
     await db.execute(delete(IncidentLock))
-    await db.execute(delete(ResponderOutcome))
+    await db.execute(delete(ResponderOutcomeRecord))
     await db.execute(delete(ResponderToken))
     await db.execute(delete(LocationShareToken))
     await db.execute(delete(Incident))
@@ -253,8 +259,6 @@ async def clear_field_capture(db: AsyncSession):
 
 async def main():
     include_field_capture = "--include-field-capture" in sys.argv
-
-    await init_db()
 
     async with RegistrySessionLocal() as db:
         if include_field_capture:
