@@ -1,3 +1,4 @@
+from app.task_records import package_task
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone
@@ -102,6 +103,7 @@ async def get_zone_package(
         ).order_by(Task.id)
     )).all()
 
+    structures_by_id = {item.id: item for item in structures}
     return ZonePackageResponse(
         zone=ZoneResponse(
             id=str(zone.id), name=zone.name, codePrefix=zone.code_prefix, boundary=zone.boundary,
@@ -116,30 +118,9 @@ async def get_zone_package(
             {"code": r.code, "reason": r.reason, "replacementCode": r.replacement_code, "retiredAt": r.retired_at}
             for r in retired
         ],
-        tasks=[package_task(t, zone_id) for t in tasks],
+        tasks=[package_task(t, zone_id, structures_by_id.get(t.structure_id)) for t in tasks],
         cursor=cursor, generatedAt=datetime.now(timezone.utc),
     )
-
-
-def package_task(task, zone_id):
-    # shortcut: legacy tasks infer reason from the recorded source, replace when tasks persist typed reasons.
-    reason = {
-        "P1": "dispatch_failure", "P2": "grievance", "P3": "imagery_change", "P4": "stale",
-    }[task.priority.value]
-    if task.title.startswith("Capture missing photo"):
-        reason = "photo_missing"
-    elif task.title.startswith("Check unroutable entrance"):
-        reason = "unroutable_entrance"
-    elif "grievance" in task.title.lower():
-        reason = "grievance"
-    status = {"in_progress": "assigned", "completed": "done", "cancelled": "dismissed"}.get(
-        task.status.value, task.status.value
-    )
-    return {
-        "id": task.id, "zoneId": zone_id, "target": {"type": "structure", "id": task.structure_id},
-        "priority": int(task.priority.value[1:]), "reason": reason, "status": status, "assigneeId": task.assigned_to,
-        "evidence": [], "createdAt": task.created_at, "updatedAt": task.updated_at,
-    }
 
 
 @router.get("/{zone_id}/access-points", response_model=List[AccessPointResponse])

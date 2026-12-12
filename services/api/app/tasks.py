@@ -1,272 +1,194 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+"""Verification tasks shared by staff triage and mapper sync."""
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+from uuid import UUID, uuid5
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from typing import Optional, List
-import uuid
-from datetime import datetime, timezone
+from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_registry_db
-from app.security import get_current_account, require_reviewer, require_mapper
-from app.models import Task, TaskPriority, TaskStatus, Structure, Account, Grievance, Incident, AuditLog, AccountRole
-from app.errors import ErrorCode
+from app.dispatch import Intent
+from app.errors import error_response
+from app.models import Account, AccountRole, AuditLog, Photo, Structure, StructureStatus, Task, TaskPriority, TaskStatus
+from app.residents import Fix
+from app.security import require_reviewer, require_role
+from app.task_records import TASK_STATUS, evidence_event, evidence_for, log_tasks, package_task
+from app.zone_scope import assigned_zones
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+task_reader = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.mapper)
+task_contributor = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
+OPEN = (TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress)
 
 
-class TaskResponse(BaseModel):
-    id: str
-    structureId: str
-    priority: str
-    status: str
-    title: str
-    description: Optional[str]
-    evidence: dict
-    assignedTo: Optional[str]
-    assignedAt: Optional[str]
-    completedAt: Optional[str]
-    verificationMethod: Optional[str]
-    createdAt: str
+class Triage(BaseModel):
+    assigneeId: UUID | None = None
+    priority: Literal[1, 2, 3, 4] | None = None
+    status: Literal["dismissed"] | None = None
+    note: str | None = Field(None, max_length=500)
 
 
-class TaskListResponse(BaseModel):
-    data: List[TaskResponse]
-    nextCursor: Optional[str] = None
+class Evidence(BaseModel):
+    sourceType: Literal["dispatch_outcome", "corroborated_report", "mapper_observation", "imagery_candidate", "single_report"]
+    note: str | None = Field(None, max_length=1000)
+    photoIds: list[UUID] | None = Field(None, max_length=10)
+    position: Fix | None = None
+    refType: Literal["incident", "assignment", "grievance", "imagery_run", "task"] | None = None
+    refId: UUID | None = None
 
 
-class TaskCompleteRequest(BaseModel):
-    verificationMethod: str = "mapper_visit"
+def priority_value(number):
+    return TaskPriority(f"P{number}")
 
 
-@router.get("", response_model=TaskListResponse)
-async def list_tasks(
-    priority: Optional[str] = Query(None, regex="^(P1|P2|P3|P4)$"),
-    status: Optional[str] = Query(None, regex="^(open|assigned|in_progress|completed|cancelled)$"),
-    structure_id: Optional[str] = Query(None),
-    cursor: Optional[str] = Query(None),
-    limit: int = Query(50, le=200),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """List verification tasks with filters."""
-    query = select(Task).order_by(Task.priority, Task.created_at.desc())
+async def scoped_query(db, account):
+    query = select(Task, Structure).join(Structure, Task.structure_id == Structure.id)
+    if account.role == AccountRole.mapper:
+        query = query.where(Structure.zone_id.in_(await assigned_zones(db, account.id)),
+                            or_(Task.assigned_to == account.id, Task.assigned_to.is_(None)))
+    return query
 
-    if priority:
-        query = query.where(Task.priority == TaskPriority(priority))
+
+@router.get("")
+async def list_tasks(zone_id: UUID | None = Query(None, alias="zoneId"), status: str | None = None,
+                     priority: int | None = Query(None, ge=1, le=4), assignee: str | None = None,
+                     cursor: str | None = None, limit: int = Query(30, ge=1, le=200),
+                     account: Account = Depends(task_reader), db: AsyncSession = Depends(get_registry_db)):
+    query = await scoped_query(db, account)
+    if zone_id:
+        query = query.where(Structure.zone_id == zone_id)
     if status:
-        query = query.where(Task.status == TaskStatus(status))
-    if structure_id:
-        query = query.where(Task.structure_id == uuid.UUID(structure_id))
+        values = status.split(",")
+        if not set(values) <= set(TASK_STATUS.values()):
+            return error_response("VALIDATION_ERROR", status_code=422)
+        query = query.where(Task.status.in_([TaskStatus(key) for key, value in TASK_STATUS.items() if value in values]))
+    if priority:
+        query = query.where(Task.priority == priority_value(priority))
+    if assignee:
+        try:
+            key = account.id if assignee == "me" else UUID(assignee)
+        except ValueError:
+            return error_response("VALIDATION_ERROR", status_code=422)
+        query = query.where(Task.assigned_to == key)
     if cursor:
-        query = query.where(Task.id < uuid.UUID(cursor))
-
-    query = query.limit(limit + 1)
-    result = await db.execute(query)
-    tasks = result.scalars().all()
-
-    has_more = len(tasks) > limit
-    if has_more:
-        tasks = tasks[:limit]
-        next_cursor = str(tasks[-1].id)
-    else:
-        next_cursor = None
-
-    return TaskListResponse(
-        data=[
-            TaskResponse(
-                id=str(t.id),
-                structureId=str(t.structure_id),
-                priority=t.priority.value,
-                status=t.status.value,
-                title=t.title,
-                description=t.description,
-                evidence=t.evidence,
-                assignedTo=str(t.assigned_to) if t.assigned_to else None,
-                assignedAt=t.assigned_at.isoformat() if t.assigned_at else None,
-                completedAt=t.completed_at.isoformat() if t.completed_at else None,
-                verificationMethod=t.verification_method,
-                createdAt=t.created_at.isoformat(),
-            )
-            for t in tasks
-        ],
-        nextCursor=next_cursor,
-    )
+        try:
+            rank, raw, key = cursor.split("|")
+            rank, at, key = priority_value(int(rank)), datetime.fromisoformat(raw), UUID(key)
+        except ValueError:
+            return error_response("CURSOR_INVALID", status_code=422)
+        if not at.tzinfo:
+            return error_response("CURSOR_INVALID", status_code=422)
+        query = query.where(or_(Task.priority > rank, and_(Task.priority == rank, or_(
+            Task.created_at < at, and_(Task.created_at == at, Task.id < key),
+        ))))
+    rows = (await db.execute(query.order_by(Task.priority, Task.created_at.desc(), Task.id.desc()).limit(limit + 1))).all()
+    next_cursor = None
+    if len(rows) > limit:
+        task = rows[limit - 1][0]
+        next_cursor = f"{task.priority.value[1:]}|{task.created_at.isoformat()}|{task.id}"
+    return {"data": [package_task(task, structure.zone_id, structure) for task, structure in rows[:limit]],
+            "nextCursor": next_cursor}
 
 
-@router.get("/{task_id}", response_model=TaskResponse)
-async def get_task(
-    task_id: str,
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Get task details with evidence."""
-    result = await db.execute(select(Task).where(Task.id == uuid.UUID(task_id)))
-    task = result.scalar_one_or_none()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    return TaskResponse(
-        id=str(task.id),
-        structureId=str(task.structure_id),
-        priority=task.priority.value,
-        status=task.status.value,
-        title=task.title,
-        description=task.description,
-        evidence=task.evidence,
-        assignedTo=str(task.assigned_to) if task.assigned_to else None,
-        assignedAt=task.assigned_at.isoformat() if task.assigned_at else None,
-        completedAt=task.completed_at.isoformat() if task.completed_at else None,
-        verificationMethod=task.verification_method,
-        createdAt=task.created_at.isoformat(),
-    )
+async def get_task_row(db, account, task_id, *, lock=False):
+    query = (await scoped_query(db, account)).where(Task.id == task_id)
+    if lock:
+        # Sync locks the cursor stream before claiming individual task rows.
+        await db.execute(text("LOCK TABLE change_log IN SHARE ROW EXCLUSIVE MODE"))
+        query = query.with_for_update(of=Task)
+    row = (await db.execute(query)).one_or_none()
+    if row is None:
+        raise HTTPException(404)
+    return row
 
 
-@router.post("/{task_id}/complete")
-async def complete_task(
-    task_id: str,
-    request: TaskCompleteRequest,
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_mapper),
-):
-    """Complete a verification task (updates structure.lastVerified)."""
-    result = await db.execute(select(Task).where(Task.id == uuid.UUID(task_id)))
-    task = result.scalar_one_or_none()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+@router.get("/{task_id}")
+async def get_task(task_id: UUID, account: Account = Depends(task_reader), db: AsyncSession = Depends(get_registry_db)):
+    task, structure = await get_task_row(db, account, task_id)
+    return package_task(task, structure.zone_id, structure)
 
-    if task.status == TaskStatus.completed:
-        raise HTTPException(status_code=422, detail="Task already completed")
 
-    task.status = TaskStatus.completed
-    task.completed_at = func.now()
-    task.completed_by = account.id
-    task.verification_method = request.verificationMethod
-
-    # Update structure
-    struct_result = await db.execute(select(Structure).where(Structure.id == task.structure_id))
-    structure = struct_result.scalar_one_or_none()
-    if structure:
-        structure.last_verified = func.now()
-        structure.verification_method = request.verificationMethod
-        structure.needs_verification = False
-
-    # Audit
-    audit = AuditLog(
-        account_id=account.id,
-        action="task.complete",
-        target_type="task",
-        target_id=task.id,
-        details={"verificationMethod": request.verificationMethod},
-    )
-    db.add(audit)
-
+@router.patch("/{task_id}")
+async def triage(task_id: UUID, body: Triage, account: Account = Depends(require_reviewer),
+                 db: AsyncSession = Depends(get_registry_db)):
+    task, structure = await get_task_row(db, account, task_id, lock=True)
+    if task.status not in OPEN:
+        return error_response("VERSION_CONFLICT", status_code=409)
+    if "assigneeId" in body.model_fields_set:
+        assignee = await db.get(Account, body.assigneeId) if body.assigneeId else None
+        if body.assigneeId and (not assignee or assignee.role != AccountRole.mapper or assignee.disabled
+                                or structure.zone_id not in await assigned_zones(db, assignee.id)):
+            return error_response("VALIDATION_ERROR", status_code=422)
+        task.assigned_to = body.assigneeId
+        task.status = TaskStatus.assigned if body.assigneeId else TaskStatus.open
+    if body.status:
+        task.status = TaskStatus.cancelled
+    if body.priority:
+        task.priority = priority_value(body.priority)
+    db.add(AuditLog(account_id=account.id, action="task.triage", target_type="task", target_id=task.id,
+                    details={"changed": sorted(body.model_fields_set), "note": body.note}))
+    await log_tasks(db, [task], structure.zone_id, account.id)
+    result = package_task(task, structure.zone_id, structure)
     await db.commit()
+    return result
 
-    return {"status": "completed", "taskId": task_id}
 
-
-@router.post("/{task_id}/assign")
-async def assign_task(
-    task_id: str,
-    assignee_id: str = Query(...),
-    db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
-):
-    """Assign a task to a mapper."""
-    result = await db.execute(select(Task).where(Task.id == uuid.UUID(task_id)))
-    task = result.scalar_one_or_none()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    assignee_result = await db.execute(select(Account).where(Account.id == uuid.UUID(assignee_id)))
-    assignee = assignee_result.scalar_one_or_none()
-    if not assignee:
-        raise HTTPException(status_code=404, detail="Assignee not found")
-
-    if assignee.role != AccountRole.mapper:
-        raise HTTPException(status_code=422, detail="Assignee must be a mapper")
-
-    task.assigned_to = assignee.id
-    task.assigned_at = func.now()
-    task.status = TaskStatus.assigned
-
+@router.post("/{task_id}/evidence", status_code=201)
+async def add_evidence(task_id: UUID, body: Evidence, intent: Intent, account: Account = Depends(task_contributor),
+                       db: AsyncSession = Depends(get_registry_db)):
+    task, structure = await get_task_row(db, account, task_id, lock=True)
+    key = uuid5(account.id, f"task:{task.id}:{intent}")
+    events = jsonable_encoder(evidence_for(task))
+    values = body.model_dump(mode="json", exclude_none=True, exclude={"sourceType"})
+    prior = next((item for item in events if item["id"] == str(key)), None)
+    if prior:
+        previous = {name: value for name, value in prior.items() if name not in {"id", "weight", "createdAt", "sourceType"}}
+        if previous != values or prior["sourceType"] != body.sourceType:
+            return error_response("IDEMPOTENCY_KEY_REUSED", status_code=422)
+        return prior
+    if task.status not in OPEN:
+        return error_response("VERSION_CONFLICT", status_code=409)
+    if body.photoIds:
+        allowed = (await db.scalars(select(Photo.id).where(Photo.id.in_(body.photoIds),
+                                  Photo.structure_id == structure.id, Photo.deleted_at.is_(None)))).all()
+        if set(allowed) != set(body.photoIds):
+            return error_response("VALIDATION_ERROR", status_code=422)
+    event = evidence_event(body.sourceType, values, event_id=key)
+    task.evidence = {**(task.evidence or {}), "events": [*events, event]}
+    await log_tasks(db, [task], structure.zone_id, account.id)
     await db.commit()
+    return event
 
-    return {"status": "assigned", "taskId": task_id, "assigneeId": assignee_id}
 
-
-# P4 stale-record task generator (B7.6) - would be a background job
-async def generate_stale_record_tasks(db: AsyncSession):
-    """Generate P4 tasks for structures not verified in 90 days."""
-    from datetime import timedelta
-    cutoff = datetime.now(timezone.utc) - timedelta(days=90)
-
-    result = await db.execute(
-        select(Structure).where(
-            Structure.status == "confirmed",
-            or_(
-                Structure.last_verified < cutoff,
-                Structure.last_verified.is_(None),
-            ),
-        )
-    )
-    stale_structures = result.scalars().all()
-
-    for structure in stale_structures:
-        # Check if P4 task already exists
-        existing = await db.execute(
-            select(Task).where(
-                Task.structure_id == structure.id,
-                Task.priority == TaskPriority.P4,
-                Task.status.in_([TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress]),
-            )
-        )
-        if existing.scalar_one_or_none():
-            continue
-
-        task = Task(
-            structure_id=structure.id,
-            priority=TaskPriority.P4,
-            title=f"Re-verify {structure.landmark_name or 'structure'}",
-            description="Structure has not been verified in 90+ days",
-            evidence={"type": "stale_record", "lastVerified": structure.last_verified.isoformat() if structure.last_verified else None},
-        )
+async def generate_reminders(db, buildings, title_prefix, reason, description):
+    await db.execute(text("LOCK TABLE change_log IN SHARE ROW EXCLUSIVE MODE"))
+    existing = select(Task.id).where(Task.structure_id == Structure.id, Task.status.in_(OPEN),
+                                    Task.title.startswith(title_prefix)).correlate(Structure)
+    items = (await db.scalars(buildings.where(~existing.exists()))).all()
+    groups = {}
+    for building in items:
+        task = Task(structure_id=building.id, priority=TaskPriority.P4,
+                    title=title_prefix + (building.landmark_name or "building"),
+                    description=description, evidence={"reason": reason})
         db.add(task)
-
+        groups.setdefault(building.zone_id, []).append(task)
+    for zone_id, tasks in groups.items():
+        await log_tasks(db, tasks, zone_id)
     await db.commit()
 
 
-# Photo-missing reminder task generator (B7.6)
+async def generate_stale_record_tasks(db: AsyncSession):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=90)
+    await generate_reminders(db, select(Structure).where(Structure.status == StructureStatus.confirmed,
+                              or_(Structure.last_verified < cutoff, Structure.last_verified.is_(None))),
+                             "Re-verify ", "stale", "Structure has not been verified in 90 days")
+
+
 async def generate_photo_missing_tasks(db: AsyncSession):
-    """Generate tasks for structures missing photos."""
-    from app.models import Photo
-    result = await db.execute(
-        select(Structure).where(Structure.status == "confirmed")
-    )
-    structures = result.scalars().all()
-
-    for structure in structures:
-        photo_result = await db.execute(
-            select(Photo).where(Photo.structure_id == structure.id, Photo.deleted_at.is_(None))
-        )
-        if not photo_result.scalars().first():
-            # Check if reminder task exists
-            existing = await db.execute(
-                select(Task).where(
-                    Task.structure_id == structure.id,
-                    Task.priority == TaskPriority.P4,
-                    Task.title.like("%photo%"),
-                    Task.status.in_([TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress]),
-                )
-            )
-            if not existing.scalar_one_or_none():
-                task = Task(
-                    structure_id=structure.id,
-                    priority=TaskPriority.P4,
-                    title=f"Capture missing photo for {structure.landmark_name or 'structure'}",
-                    description="Structure is confirmed but has no entrance/door photo",
-                    evidence={"type": "photo_missing"},
-                )
-                db.add(task)
-
-    await db.commit()
+    has_photo = select(Photo.id).where(Photo.structure_id == Structure.id, Photo.deleted_at.is_(None),
+                                     Photo.uploaded_at.is_not(None)).correlate(Structure)
+    await generate_reminders(db, select(Structure).where(Structure.status == StructureStatus.confirmed, ~has_photo.exists()),
+                             "Capture missing photo for ", "photo_missing", "Capture an exterior photo")

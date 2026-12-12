@@ -3,6 +3,7 @@ import asyncio
 import structlog
 from app.database import RegistrySessionLocal
 from app.graph import process_pending_graph
+from app.incidents import escalate_sos
 from app.imagery import process_imagery_run
 from app.tasks import generate_stale_record_tasks, generate_photo_missing_tasks
 from sqlalchemy import select
@@ -42,6 +43,7 @@ async def main():
     while True:
         try:
             await process_pending_graph()
+            await escalate_sos()
             if clock.time() >= maintenance_due:
                 maintenance_due = clock.time() + 300
                 await process_pending_imagery_runs()

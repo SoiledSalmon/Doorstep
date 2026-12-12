@@ -10,6 +10,7 @@ def structure_data(record):
         "code": record.code, "centroid": record.centroid, "footprint": record.footprint,
         "source": record.source, "version": version(record),
         "needsVerification": record.needs_verification, "material": record.material,
+        "lastVerified": record.last_verified, "verificationMethod": record.verification_method,
         "floors": record.floors, "colour": record.colour, "landmarkName": record.landmark_name,
         "bootstrapConfidence": record.bootstrap_confidence, "bootstrapOutcome": record.bootstrap_outcome,
         "photoMissing": record.photo_missing, "mergedInto": record.merged_into,

@@ -274,6 +274,9 @@ from app.routing import router as routing_router
 from app.walk_route import router as walk_route_router
 from app.tasks import router as tasks_router
 from app.grievances import router as grievances_router
+from app.dispatch import router as dispatch_router
+from app.location_share import router as location_share_router
+from app.registry_query import router as registry_query_router
 from app.incidents import router as incidents_router
 from app.residents import router as residents_router
 from app.consent import router as consent_router
@@ -289,12 +292,15 @@ api_router.include_router(bootstrap_router)
 api_router.include_router(sync_router)
 api_router.include_router(photos_router)
 api_router.include_router(registry_router)
+api_router.include_router(registry_query_router)
 api_router.include_router(review_router)
 api_router.include_router(graph_router)
 api_router.include_router(routing_router)
 api_router.include_router(walk_route_router)
 api_router.include_router(tasks_router)
 api_router.include_router(grievances_router)
+api_router.include_router(dispatch_router)
+api_router.include_router(location_share_router)
 api_router.include_router(incidents_router)
 api_router.include_router(residents_router)
 api_router.include_router(consent_router)

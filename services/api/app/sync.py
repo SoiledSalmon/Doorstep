@@ -1,3 +1,4 @@
+from app.task_records import evidence_event, evidence_for, package_task
 from fastapi import APIRouter, Depends, HTTPException, status, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, text
@@ -505,29 +506,41 @@ async def handle_grievance_create(db: AsyncSession, device: Device, payload: dic
 
 
 async def handle_task_complete(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
-    """Handle task.complete operation."""
-    task_id = uuid.UUID(payload["taskId"])
-    result = await db.execute(select(Task).where(Task.id == task_id))
-    task = result.scalar_one_or_none()
-
-    if not task:
-        return {"error": "Task not found"}
-
+    task = await db.get(Task, uuid.UUID(payload["taskId"]), with_for_update=True)
+    if not task or task.assigned_to not in (None, device.account_id):
+        return {"error": "NOT_FOUND"}
+    if task.status in (TaskStatus.completed, TaskStatus.cancelled):
+        return {"error": "VERSION_CONFLICT"}
+    structure = await db.get(Structure, task.structure_id)
+    if not structure or structure.status == StructureStatus.retired:
+        return {"error": "VERSION_CONFLICT"}
+    outcome = payload.get("result", "verified_unchanged")
+    photo_ids = set(payload.get("evidencePhotoIds") or [])
+    if len(payload.get("note") or "") > 1000 or len(photo_ids) > 10:
+        return {"error": "VALIDATION_ERROR"}
+    if photo_ids:
+        actual = await db.scalars(select(Photo.id).where(Photo.id.in_([uuid.UUID(key) for key in photo_ids]),
+                                                        Photo.structure_id == structure.id, Photo.deleted_at.is_(None)))
+        if {str(key) for key in actual.all()} != photo_ids:
+            return {"error": "VALIDATION_ERROR"}
+    event = evidence_event("mapper_observation", {"refId": str(task.id), "refType": "task",
+                           **{key: payload[key] for key in ("position", "note") if payload.get(key)},
+                           "photoIds": sorted(photo_ids)}, event_id=client_op_id)
+    existing = [{**item, "createdAt": item["createdAt"].isoformat()} if isinstance(item["createdAt"], datetime) else item
+                for item in evidence_for(task)]
+    task.evidence = {**(task.evidence or {}), "result": outcome, "events": [*existing, event]}
     task.status = TaskStatus.completed
     task.completed_at = func.now()
     task.completed_by = device.account_id
-    task.verification_method = payload.get("verificationMethod", "mapper_visit")
-
-    # Update structure's last_verified
-    structure_result = await db.execute(select(Structure).where(Structure.id == task.structure_id))
-    structure = structure_result.scalar_one_or_none()
-    if structure:
+    task.verification_method = "mapper_visit"
+    if outcome in {"verified_unchanged", "corrected"}:
         structure.last_verified = func.now()
-        structure.verification_method = task.verification_method
+        structure.verification_method = "mapper_visit"
         structure.needs_verification = False
-
+    elif outcome in {"not_found", "demolished"}:
+        structure.needs_verification = True
     await db.flush()
-    return {"id": str(task.id), "status": "completed"}
+    return {"id": str(task.id), "structureId": str(structure.id)}
 
 
 OP_HANDLERS = {
@@ -652,6 +665,10 @@ async def sync_push(
                 new_data={"opType": operation_type.value, "payload": payload},
                 device_id=device.id, sync_op_id=op.id,
             ))
+            if operation_type == SyncOpType.task_complete:
+                cursor += 1
+                db.add(ChangeLog(cursor=cursor, zone_id=zone_id, table_name="structures",
+                                 record_id=uuid.UUID(details["structureId"]), operation="UPDATE", device_id=device.id))
         op.result_status = outcome
         op.result_payload = details
         op.processed_at = func.now()
@@ -720,6 +737,10 @@ async def capture_zone(db, operation, payload):
             structure = await db.get(Structure, entrance.structure_id) if entrance else None
             return structure.zone_id if structure else None
         return None
+    if operation == SyncOpType.task_complete:
+        task = await db.get(Task, uuid.UUID(payload["taskId"]))
+        structure = await db.get(Structure, task.structure_id) if task else None
+        return structure.zone_id if structure else None
     structure_id = payload.get("structureId")
     if not structure_id and kind == "structure":
         structure_id = payload.get("id")
@@ -735,6 +756,7 @@ DIRECT_ENTITIES = {
     "entrances": ("entrance", Entrance, entrance_data),
     "units": ("unit", Unit, unit_data),
     "photos": ("photo", Photo, photo_data),
+    "tasks": ("task", Task, package_task),
 }
 
 
@@ -753,6 +775,7 @@ SYNC_ENTITIES = {
     "unit.update": ("unit", Unit, unit_data),
     "unit.delete": ("unit", Unit, unit_data),
     "photo.attach": ("photo", Photo, photo_data),
+    "task.complete": ("task", Task, package_task),
 }
 
 
@@ -792,11 +815,15 @@ async def pull_changes(
         record = await db.get(model, entity_id)
         archived = entry.operation == "DELETE" or record is None or operation in {SyncOpType.structure_delete, SyncOpType.unit_delete, SyncOpType.candidate_reject} or (
             isinstance(record, Photo) and record.deleted_at is not None
-        )
+        ) or (isinstance(record, Task) and record.assigned_to not in (None, device.account_id))
         change = {"cursor": str(entry.cursor), "entityType": entity_type, "entityId": entity_id,
                   "action": "archive" if archived else "upsert"}
         if not archived:
-            change["data"] = serialize(record)
+            if isinstance(record, Task):
+                structure = await db.get(Structure, record.structure_id)
+                change["data"] = serialize(record, entry.zone_id, structure)
+            else:
+                change["data"] = serialize(record)
         changes.append(change)
     return {"changes": changes, "nextCursor": changes[-1]["cursor"] if changes else str(after),
             "hasMore": len(rows) > limit}

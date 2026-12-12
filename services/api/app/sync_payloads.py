@@ -167,6 +167,10 @@ def validated_payload(operation: str, payload: dict) -> dict:
         schema = WalkCapture
     elif operation == "photo.attach" and "id" not in payload:
         schema = PhotoCapture
+    elif operation == "task.complete" and "result" in payload:
+        schema = payload_model("TaskResult", {"taskId": UUID, "result": Literal[
+            "verified_unchanged", "corrected", "not_found", "demolished", "could_not_visit"
+        ]}, {"note": str, "position": Fix, "evidencePhotoIds": list[UUID]})
     if schema is None:
         raise ValueError("Unsupported sync operation")
     return schema.model_validate(payload).model_dump(mode="json", by_alias=True, exclude_unset=True)

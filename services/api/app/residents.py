@@ -289,7 +289,7 @@ async def send_sos(body: SosRequest, intent: Intent, db: AsyncSession = Depends(
         if not incident:
             position = body.position
             incident = Incident(client_id=uuid4(), source="sos", resident_binding_id=binding.id, unit_id=binding.unit_id,
-                                sos_device_position={"type": "Point", "coordinates": [position.lon, position.lat]}
+                                sos_device_position=position.model_dump(mode="json")
                                 if position else None, sos_gps_available=position is not None, location_method="sos")
             db.add(incident)
             await db.flush()

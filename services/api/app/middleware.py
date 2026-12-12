@@ -26,6 +26,13 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path.removeprefix("/api/v1")
         # Skip paths that handle their own idempotency.
+        if path in {"/incidents", "/routes"} or path.startswith(("/public/responder/", "/public/location-shares/", "/assignments/")):
+            return await call_next(request)
+        if path.startswith("/incidents/") and path.rsplit("/", 1)[-1] in {
+            "acknowledgement", "lock", "location", "location-shares", "assignments", "outcome", "cancellation", "closure",
+        }:
+            return await call_next(request)
+
         if request.method == "PUT" and path.startswith("/photos/") and path.count("/") == 2:
             return await call_next(request)
         if path.startswith("/zones/") and path.endswith("/bootstrap-imports"):
@@ -33,6 +40,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if path in {"/residents/claims", "/sos"} or path.startswith("/residents/me/"):
             return await call_next(request)
         if path.startswith("/units/") and path.endswith("/claim-codes"):
+            return await call_next(request)
+        if path.startswith("/tasks/") and (request.method == "PATCH" or path.endswith("/evidence")):
             return await call_next(request)
         if path.startswith("/accounts/") and request.method in {"PATCH", "PUT"}:
             return await call_next(request)

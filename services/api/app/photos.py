@@ -161,6 +161,10 @@ async def upload_declared_photo(
         return error_response("PHOTO_NOT_DECLARED", status_code=409)
     if device.revoked:
         return error_response("DEVICE_REVOKED", status_code=403)
+    return await store_declared_jpeg(db, photo, request, sha256)
+
+
+async def store_declared_jpeg(db, photo, request, sha256):
     if photo.deleted_at:
         return error_response("PHOTO_REMOVED", status_code=410)
     if request.headers.get("Content-Type", "").split(";")[0].strip().lower() != "image/jpeg":

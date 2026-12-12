@@ -1,6 +1,6 @@
 """Routes over published pedestrian evidence, with explicit refusal states."""
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID, uuid5
 
 import networkx as nx
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_registry_db
 from app.errors import error_response
+from app.dispatch import Intent, lock_error, note_event, records
 from app.graph import network_for, require_graph_view
 from app.models import AccessPoint, Account, Entrance, GraphVersion, Incident, IncidentStatus, Structure, StructureStatus, Task, TaskPriority, TaskStatus, Unit
 from app.walk_graph import SNAP_M, meters, snap
@@ -79,30 +80,53 @@ async def verification_task(db, structure, entrance):
     db.add(task)
     await db.flush()
     task_id = task.id
-    await db.commit()
     return task_id
 
 
 @router.post("/routes")
-async def compute_route(request: RequestRoute, db: AsyncSession = Depends(get_registry_db),
+async def compute_route(request: RequestRoute, intent: Intent, db: AsyncSession = Depends(get_registry_db),
                         account: Account = Depends(require_graph_view)):
     incident = None
+    route_id = uuid5(account.id, f"route:{request.incidentId}:{intent}")
     if request.incidentId:
         incident = await db.get(Incident, request.incidentId, with_for_update=True)
         if incident is None:
             raise HTTPException(status_code=404)
-        if incident.status in {IncidentStatus.closed, IncidentStatus.cancelled}:
-            return error_response("INCIDENT_CLOSED", status_code=409)
-        if incident.locked_by != account.id or not incident.lock_expires_at or incident.lock_expires_at <= datetime.now(timezone.utc):
-            return error_response("INCIDENT_LOCKED", status_code=409)
+        error = lock_error(incident, account)
+        if error:
+            return error
 
     structure, entrance, unit = await target_records(db, request.target)
+    if incident:
+        incident_unit, incident_structure = await records(db, incident)
+        if not incident_structure or incident_structure.id != structure.id:
+            return route_error("INCIDENT_NOT_LOCATED")
+        resolved_entrance = (incident.resolved_location or {}).get("entranceId")
+        if resolved_entrance and (not entrance or str(entrance.id) != resolved_entrance):
+            return route_error("INCIDENT_NOT_LOCATED")
+        if incident_unit and unit and incident_unit.id != unit.id:
+            return route_error("INCIDENT_NOT_LOCATED")
+        if incident_unit and (not entrance or entrance.id != incident_unit.entrance_id) and incident_unit.entrance_id and not resolved_entrance:
+            return route_error("INCIDENT_NOT_LOCATED")
+        if incident.pinned_route and incident.pinned_route["id"] == str(route_id):
+            replay = incident.pinned_route
+            expected = request.model_dump(mode="json")
+            if (incident.resolved_location or {}).get("routeRequest") != expected:
+                return error_response("IDEMPOTENCY_KEY_REUSED", status_code=422)
+            return replay
+
+    async def refused(code, details=None):
+        if incident and not incident.pinned_route and code in {"OUTSIDE_NETWORK", "NO_GRAPH_PUBLISHED", "NO_ROUTE"}:
+            incident.route_refusal = code
+        await db.commit()
+        return route_error(code, details)
+
     latest = await db.scalar(select(GraphVersion).where(
         GraphVersion.zone_id == structure.zone_id, GraphVersion.status == "published",
     ).order_by(GraphVersion.version_number.desc()).limit(1))
     graph = await db.get(GraphVersion, request.graphVersionId) if request.graphVersionId else latest
     if graph is None or graph.status not in {"published", "superseded"} or graph.zone_id != structure.zone_id:
-        return route_error("NO_GRAPH_PUBLISHED")
+        return await refused("NO_GRAPH_PUBLISHED")
 
     network = network_for(graph.edges)
     end = entrance.location if entrance else structure.centroid
@@ -113,7 +137,7 @@ async def compute_route(request: RequestRoute, db: AsyncSession = Depends(get_re
         warnings.append("TARGET_ENTRANCE_UNVERIFIED")
     if goal not in network:
         task_id = await verification_task(db, structure, entrance)
-        return route_error("OUTSIDE_NETWORK", {
+        return await refused("OUTSIDE_NETWORK", {
             "distanceM": target_snap.get("distance"), "thresholdM": SNAP_M,
             "entranceId": str(entrance.id) if entrance else None, "taskId": str(task_id),
         })
@@ -139,7 +163,7 @@ async def compute_route(request: RequestRoute, db: AsyncSession = Depends(get_re
     except nx.NetworkXNoPath:
         reachable = nx.node_connected_component(network, start)
         nearest = min(reachable, key=lambda node: meters(coordinates(node), end["coordinates"]))
-        return route_error("NO_ROUTE", {"nearestReachable": point(coordinates(nearest))})
+        return await refused("NO_ROUTE", {"nearestReachable": point(coordinates(nearest))})
 
     newer = latest if latest and latest.version_number > graph.version_number else None
     if newer:
@@ -153,7 +177,7 @@ async def compute_route(request: RequestRoute, db: AsyncSession = Depends(get_re
              {"instruction": "Approach the mapped entrance." if entrance else "Approach the mapped building.",
               "distanceM": 0, "at": point(geometry[-1])}]
     result = {
-        "id": uuid4(), "graphVersionId": graph.id, "graphVersionNumber": graph.version_number,
+        "id": route_id, "graphVersionId": graph.id, "graphVersionNumber": graph.version_number,
         "originAccessPointId": gate.id, "target": {
             "structureId": structure.id, "unitId": unit.id if unit else None,
             "entranceId": entrance.id if entrance else None, "endPoint": end,
@@ -165,5 +189,15 @@ async def compute_route(request: RequestRoute, db: AsyncSession = Depends(get_re
     }
     if incident:
         incident.pinned_route = jsonable_encoder(result)
+        incident.route_refusal = None
+        if not incident.resolved_location:
+            incident.resolved_location = {
+                "method": "sos_registered", "structureId": str(structure.id),
+                "unitId": str(incident_unit.id) if incident_unit else None,
+                "entranceId": str(entrance.id) if entrance else None,
+                "point": end, "locatedAt": datetime.now(timezone.utc).isoformat(),
+            }
+        incident.resolved_location = {**incident.resolved_location, "routeRequest": request.model_dump(mode="json")}
+        await note_event(db, incident, "routed", account)
         await db.commit()
     return result

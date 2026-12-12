@@ -432,6 +432,9 @@ class GraphVersion(Base):
 class Incident(Base):
     __tablename__ = "incidents"
     pinned_route = Column(JSONB, nullable=True)
+    resolved_location = Column(JSONB, nullable=True)
+    route_refusal = Column(String(40), nullable=True)
+    dispatch_note = Column(Text, nullable=True)
     resident_binding_id = Column(UUID(as_uuid=True), ForeignKey("resident_bindings.id", ondelete="SET NULL"), index=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated ID for idempotency
@@ -489,6 +492,7 @@ class IncidentLock(Base):
 
 class LocationShareToken(Base):
     __tablename__ = "location_share_tokens"
+    share_info = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
     token = Column(String(64), unique=True, nullable=False, index=True)
@@ -502,6 +506,7 @@ class LocationShareToken(Base):
 
 class ResponderToken(Base):
     __tablename__ = "responder_tokens"
+    assignment = Column(JSONB, nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
     token = Column(String(64), unique=True, nullable=False, index=True)
@@ -513,6 +518,8 @@ class ResponderToken(Base):
 
 class ResponderOutcomeRecord(Base):
     __tablename__ = "responder_outcomes"
+    request_hash = Column(String(64), nullable=True)
+    intent_id = Column(UUID(as_uuid=True), nullable=True)
     id = Column(UUID(as_uuid=True), primary_key=True, default=generate_uuid)
     incident_id = Column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
     responder_token_id = Column(UUID(as_uuid=True), ForeignKey("responder_tokens.id", ondelete="SET NULL"), nullable=True)
