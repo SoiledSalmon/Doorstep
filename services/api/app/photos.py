@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Header
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Header, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from pydantic import BaseModel, Field
@@ -7,6 +7,9 @@ import uuid
 import hashlib
 import os
 import shutil
+from io import BytesIO
+from PIL import Image, ImageOps, UnidentifiedImageError
+from app.errors import error_response
 from datetime import datetime, timezone
 
 from app.database import get_registry_db
@@ -144,11 +147,67 @@ async def upload_photo(
     return PhotoUploadResponse(id=str(photo.id), status="uploaded")
 
 
+@router.put("/{photo_id}", status_code=201)
+async def upload_declared_photo(
+    photo_id: uuid.UUID,
+    request: Request,
+    sha256: str = Header(alias="X-Content-Sha256", pattern=r"^[a-f0-9]{64}$"),
+    db: AsyncSession = Depends(get_registry_db),
+    account: Account = Depends(require_staff),
+):
+    photo = await db.get(Photo, photo_id, with_for_update=True)
+    device = await db.get(Device, photo.uploaded_by) if photo and photo.uploaded_by else None
+    if not photo or not device or device.account_id != account.id:
+        return error_response("PHOTO_NOT_DECLARED", status_code=409)
+    if device.revoked:
+        return error_response("DEVICE_REVOKED", status_code=403)
+    if photo.deleted_at:
+        return error_response("PHOTO_REMOVED", status_code=410)
+    if request.headers.get("Content-Type", "").split(";")[0].strip().lower() != "image/jpeg":
+        return error_response("UNSUPPORTED_MEDIA_TYPE", status_code=415)
+
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_PHOTO_SIZE:
+            return error_response("PHOTO_TOO_LARGE", status_code=413)
+        content.extend(chunk)
+    if len(content) != photo.size_bytes or sha256 != photo.sha256 or hashlib.sha256(content).hexdigest() != sha256:
+        return error_response("PHOTO_ID_CONFLICT", status_code=409)
+    if photo.uploaded_at:
+        return Response(status_code=200)
+
+    try:
+        with Image.open(BytesIO(content), formats=["JPEG"]) as source:
+            if source.width * source.height > 24_000_000:
+                return error_response("PHOTO_TOO_LARGE", status_code=413)
+            oriented = ImageOps.exif_transpose(source).convert("RGB")
+            # Re-encode only pixels so neither EXIF nor other source metadata is carried forward.
+            image = Image.new("RGB", oriented.size)
+            image.paste(oriented)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        return error_response("UNSUPPORTED_MEDIA_TYPE", status_code=415)
+
+    original_path = os.path.join(PHOTO_DIR, "originals", f"{photo.id}.jpg")
+    thumbnail_path = os.path.join(PHOTO_DIR, "thumbnails", f"{photo.id}.jpg")
+    os.makedirs(os.path.dirname(original_path), exist_ok=True)
+    os.makedirs(os.path.dirname(thumbnail_path), exist_ok=True)
+    image.save(original_path, "JPEG", quality=90)
+    image.thumbnail((360, 360))
+    image.save(thumbnail_path, "JPEG", quality=85)
+    photo.original_path = original_path
+    photo.thumbnail_path = thumbnail_path
+    photo.uploaded_at = func.now()
+    await db.commit()
+    return Response(status_code=201)
+
+
 @router.get("/{photo_id}")
 async def get_photo(
     photo_id: str,
-    thumbnail: bool = False,
+    thumbnail: bool | None = None,
+    variant: str = "thumbnail",
     db: AsyncSession = Depends(get_registry_db),
+    account: Account = Depends(require_staff),
 ):
     """Get photo (original or thumbnail)."""
     from fastapi.responses import FileResponse
@@ -160,7 +219,8 @@ async def get_photo(
     if not photo or photo.deleted_at:
         raise HTTPException(status_code=404, detail="Photo not found")
 
-    path = photo.thumbnail_path if thumbnail else photo.original_path
+    use_thumbnail = thumbnail if thumbnail is not None else variant == "thumbnail"
+    path = photo.thumbnail_path if use_thumbnail else photo.original_path
     if not path or not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Photo file not found")
 

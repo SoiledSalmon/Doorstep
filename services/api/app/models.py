@@ -40,6 +40,7 @@ class SyncOpType(str, enum.Enum):
     structure_create = "structure.create"
     structure_update = "structure.update"
     structure_delete = "structure.delete"
+    entrance_upsert = "entrance.upsert"
     entrance_create = "entrance.create"
     entrance_update = "entrance.update"
     entrance_delete = "entrance.delete"

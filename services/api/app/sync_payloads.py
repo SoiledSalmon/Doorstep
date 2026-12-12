@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 
 class StrictPayload(BaseModel):
@@ -26,9 +26,9 @@ class Line(StrictPayload):
 
 
 class Fix(StrictPayload):
-    lat: float
-    lon: float
-    accuracyM: float
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracyM: float = Field(ge=0)
     capturedAt: datetime
 
 
@@ -77,8 +77,50 @@ PAYLOADS = {
 }
 
 
+class StructureCapture(StrictPayload):
+    structureId: UUID
+    zoneId: UUID
+    pin: Fix
+    footprint: Polygon | None = None
+    material: Literal["concrete", "brick", "tin_sheet", "wood", "tarpaulin", "mixed", "other", "unknown"] = "unknown"
+    floors: int | None = Field(None, ge=0, le=50)
+    colour: str | None = Field(None, max_length=30)
+    landmarkName: str | None = Field(None, max_length=80)
+    photoMissing: bool = False
+
+
+class EntranceCapture(StrictPayload):
+    entranceId: UUID
+    structureId: UUID
+    label: str = Field(max_length=60)
+    isPrimary: bool
+    location: Fix
+    baseVersion: int | None = None
+    photoMissing: bool = False
+
+
+class PhotoDeclaration(StrictPayload):
+    photoId: UUID
+    kind: Literal["building", "entrance", "unit", "evidence"]
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    sizeBytes: int = Field(ge=1, le=5 * 1024 * 1024)
+    capturedAt: datetime
+
+
+class PhotoCapture(StrictPayload):
+    ownerType: Literal["structure", "entrance", "unit", "task", "grievance"]
+    ownerId: UUID
+    photo: PhotoDeclaration
+
+
 def validated_payload(operation: str, payload: dict) -> dict:
     schema = PAYLOADS.get(operation)
+    if operation == "structure.create" and "id" not in payload:
+        schema = StructureCapture
+    elif operation == "entrance.upsert":
+        schema = EntranceCapture
+    elif operation == "photo.attach" and "id" not in payload:
+        schema = PhotoCapture
     if schema is None:
         raise ValueError("Unsupported sync operation")
     return schema.model_validate(payload).model_dump(mode="json", by_alias=True, exclude_unset=True)

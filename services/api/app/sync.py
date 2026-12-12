@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Header
+from fastapi import APIRouter, Depends, HTTPException, status, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, text
 from sqlalchemy.exc import IntegrityError
+from shapely.geometry import shape
 from pydantic import AliasChoices, BaseModel, Field, ValidationError
 from typing import Optional, List, Any
 import uuid
@@ -16,10 +17,11 @@ from app.models import (
     Device, SyncOperation, SyncOpType, SyncOpStatus, Structure, StructureStatus,
     Entrance, Unit, ServiceRecord, Trace, Photo, DuplicateCandidate, DuplicateDecision,
     ChangeLog, AuditLog, RetiredCode, ResidentBinding, ClaimCode, Task, TaskStatus, Grievance,
-    Account, AccountRole,
+    Account, AccountRole, Zone,
 )
 from app.errors import ErrorCode, error_response
 from app.sync_payloads import validated_payload
+from app.registry_data import entrance_data, photo_data, structure_data, version
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -38,6 +40,7 @@ class SyncOperationRequest(BaseModel):
     clientOpId: str
     seq: int = Field(ge=1)
     opType: str = Field(validation_alias=AliasChoices("type", "opType"))
+    capturedAt: datetime | None = None
     payload: dict
 
 
@@ -69,8 +72,25 @@ class SyncPullResponse(BaseModel):
 
 
 # Operation handlers
+def point_from_fix(fix):
+    return {"type": "Point", "coordinates": [fix["lon"], fix["lat"]]}
+
+
 async def handle_structure_create(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
     """Handle structure.create operation."""
+    if "structureId" in payload:
+        zone = await db.get(Zone, uuid.UUID(payload["zoneId"]))
+        pin = point_from_fix(payload["pin"])
+        if not zone or not shape(zone.boundary).covers(shape(pin)):
+            return {"error": "OUTSIDE_ZONE"}
+        footprint = payload.get("footprint")
+        if footprint is not None and not shape(footprint).is_valid:
+            return {"error": "VALIDATION_ERROR"}
+        payload = {
+            **payload, "id": payload["structureId"], "centroid": pin, "footprint": footprint,
+            "floors": payload.get("floors") if payload.get("floors") is not None else 1,
+            "colour": payload.get("colour") or "", "material": payload.get("material", "unknown"),
+        }
     structure = Structure(
         id=uuid.UUID(payload["id"]),
         zone_id=uuid.UUID(payload["zoneId"]),
@@ -131,6 +151,29 @@ async def handle_structure_delete(db: AsyncSession, device: Device, payload: dic
     structure.updated_at = func.now()
     await db.flush()
     return {"id": str(structure.id), "status": "retired"}
+
+
+async def handle_entrance_upsert(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
+    structure_id = uuid.UUID(payload["structureId"])
+    structure = await db.get(Structure, structure_id)
+    if not structure or structure.status == StructureStatus.retired:
+        return {"error": "NOT_FOUND"}
+    zone = await db.get(Zone, structure.zone_id)
+    location = point_from_fix(payload["location"])
+    if not shape(zone.boundary).covers(shape(location)):
+        return {"error": "OUTSIDE_ZONE"}
+    entry = await db.get(Entrance, uuid.UUID(payload["entranceId"]), with_for_update=True)
+    if entry is None:
+        return await handle_entrance_create(
+            db, device, {**payload, "id": payload["entranceId"], "location": location}, client_op_id
+        )
+    if entry.structure_id != structure_id or payload.get("baseVersion") != version(entry):
+        return {"error": "VERSION_CONFLICT"}
+    entry.label = payload["label"]
+    entry.is_primary = payload["isPrimary"]
+    entry.location = location
+    await db.flush()
+    return {"id": str(entry.id)}
 
 
 async def handle_entrance_create(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
@@ -297,6 +340,24 @@ async def handle_trace_submit(db: AsyncSession, device: Device, payload: dict, c
 
 async def handle_photo_attach(db: AsyncSession, device: Device, payload: dict, client_op_id: uuid.UUID) -> dict:
     """Handle photo.attach operation (declare photo for upload)."""
+    entrance = None
+    if "photo" in payload:
+        owner_id = uuid.UUID(payload["ownerId"])
+        if payload["ownerType"] == "structure":
+            structure_id = owner_id
+        elif payload["ownerType"] == "entrance":
+            entrance = await db.get(Entrance, owner_id)
+            if entrance is None:
+                return {"error": "NOT_FOUND"}
+            structure_id = entrance.structure_id
+        else:
+            return {"error": "VALIDATION_ERROR"}
+        declaration = payload["photo"]
+        payload = {
+            "id": declaration["photoId"], "structureId": str(structure_id),
+            "sha256": declaration["sha256"], "sizeBytes": declaration["sizeBytes"],
+            "contentType": "image/jpeg",
+        }
     photo = Photo(
         id=uuid.UUID(payload["id"]),
         structure_id=uuid.UUID(payload["structureId"]),
@@ -309,6 +370,8 @@ async def handle_photo_attach(db: AsyncSession, device: Device, payload: dict, c
     )
     db.add(photo)
     await db.flush()
+    if entrance is not None:
+        entrance.photo_id = photo.id
     return {"id": str(photo.id), "uploadUrl": f"/photos/{photo.id}/upload"}
 
 
@@ -361,6 +424,7 @@ OP_HANDLERS = {
     SyncOpType.structure_create: handle_structure_create,
     SyncOpType.structure_update: handle_structure_update,
     SyncOpType.structure_delete: handle_structure_delete,
+    SyncOpType.entrance_upsert: handle_entrance_upsert,
     SyncOpType.entrance_create: handle_entrance_create,
     SyncOpType.entrance_update: handle_entrance_update,
     SyncOpType.entrance_delete: handle_entrance_delete,
@@ -455,7 +519,7 @@ async def sync_push(
 
         if outcome == SyncOpStatus.rejected:
             error = {
-                "code": ErrorCode.VALIDATION_ERROR,
+                "code": details.get("error") if details.get("error") in {"OUTSIDE_ZONE", "NOT_FOUND", "VERSION_CONFLICT"} else ErrorCode.VALIDATION_ERROR,
                 "message": "This operation could not be applied. Review the capture and try again.",
                 "requestId": str(uuid.uuid4()),
             }
@@ -520,6 +584,59 @@ async def sync_pull(
         nextCursor=next_cursor if has_more else None,
         hasMore=has_more,
     )
+
+
+SYNC_ENTITIES = {
+    "structure.create": ("structure", Structure, structure_data),
+    "structure.update": ("structure", Structure, structure_data),
+    "structure.delete": ("structure", Structure, structure_data),
+    "entrance.upsert": ("entrance", Entrance, entrance_data),
+    "entrance.create": ("entrance", Entrance, entrance_data),
+    "entrance.update": ("entrance", Entrance, entrance_data),
+    "entrance.delete": ("entrance", Entrance, entrance_data),
+    "photo.attach": ("photo", Photo, photo_data),
+}
+
+
+@router.get("/pull")
+async def pull_changes(
+    cursor: str,
+    limit: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_registry_db),
+    device: Device = Depends(mapper_sync_device),
+):
+    try:
+        after = int(cursor)
+        if not 0 <= after < 2**63:
+            raise ValueError
+    except ValueError:
+        return error_response("CURSOR_INVALID", status_code=422)
+
+    rows = (await db.execute(
+        select(ChangeLog.cursor, SyncOperation.op_type, SyncOperation.result_payload)
+        .join(SyncOperation, ChangeLog.sync_op_id == SyncOperation.id)
+        .where(
+            ChangeLog.cursor > after, ChangeLog.device_id == device.id,
+            SyncOperation.op_type.in_([SyncOpType(name) for name in SYNC_ENTITIES]),
+        )
+        .order_by(ChangeLog.cursor).limit(limit + 1)
+    )).all()
+
+    changes = []
+    for sequence, operation, result in rows[:limit]:
+        entity_type, model, serialize = SYNC_ENTITIES[operation.value]
+        entity_id = uuid.UUID(result["id"])
+        record = await db.get(model, entity_id)
+        archived = record is None or operation == SyncOpType.structure_delete or (
+            isinstance(record, Photo) and record.deleted_at is not None
+        )
+        change = {"cursor": str(sequence), "entityType": entity_type, "entityId": entity_id,
+                  "action": "archive" if archived else "upsert"}
+        if not archived:
+            change["data"] = serialize(record)
+        changes.append(change)
+    return {"changes": changes, "nextCursor": changes[-1]["cursor"] if changes else str(after),
+            "hasMore": len(rows) > limit}
 
 
 class DevicePendingCounts(BaseModel):

@@ -26,11 +26,13 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path.removeprefix("/api/v1")
         # Skip paths that handle their own idempotency.
+        if request.method == "PUT" and path.startswith("/photos/") and path.count("/") == 2:
+            return await call_next(request)
         if path.startswith("/units/") and path.endswith("/consents/withdrawals"):
             return await call_next(request)
         if path in [
             "/auth/login", "/auth/refresh", "/auth/logout", "/health", "/config",
-            "/sync/push", "/sync/pull", "/sync/status", "/consents", "/live/tickets",
+            "/devices", "/sync/push", "/sync/pull", "/sync/status", "/consents", "/live/tickets",
         ]:
             return await call_next(request)
 
