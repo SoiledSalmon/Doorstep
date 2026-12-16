@@ -1,18 +1,7 @@
+@import '../theme.css';
+
 /* ───────── Tokens ───────── */
 :root {
-  --paper: #fbf9f6;
-  --paper-2: #f4f1ec;
-  --grey: #dddcdb;
-  --sand: #edbf9b;
-  --sand-soft: #f8eadc;
-  --orange: #fd7b41;
-  --orange-ink: #b84a17;
-  --charcoal: #3c4044;
-  --ink: #25282b;
-  --slate: #5e6266;
-  --line: rgba(60, 64, 68, 0.14);
-  --line-strong: rgba(60, 64, 68, 0.28);
-
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px; --s12: 48px; --s16: 64px; --s24: 96px; --s32: 128px;
   --r1: 10px; --r2: 24px;
 
@@ -24,8 +13,6 @@
   --out: cubic-bezier(0.22, 1, 0.36, 1);
   --io: cubic-bezier(0.65, 0, 0.35, 1);
   --wrap: min(1240px, 100% - 48px);
-  --sans: 'Schibsted Grotesk Variable', 'Helvetica Neue', Arial, sans-serif;
-  --mono: 'DM Mono', ui-monospace, Menlo, monospace;
 }
 
 /* ───────── Base ───────── */
@@ -294,6 +281,12 @@ main { display: block; }
 .stat:not(:first-child) { padding-left: var(--s6); } .stat:last-child { border-right: 0; }
 .stat b { font-size: clamp(2.5rem, 1.5rem + 3vw, 4.25rem); letter-spacing: -0.04em; line-height: 1; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .stat span { color: var(--slate); font-size: 0.9375rem; max-width: 22ch; }
+.live-stats { margin-top: var(--s8); padding: var(--s6); border: 1px solid var(--line); border-radius: var(--r2); background: var(--paper); }
+.live-stats__header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
+.live-stats__header span, .stats--live dt { color: var(--slate); font-size: var(--t-sm); }
+.stats--live { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.stats--live .stat { border-bottom: 0; }
+.stats--live dd { grid-row: 1; margin: 0; color: var(--ink); font-size: clamp(2rem, 1.4rem + 2.4vw, 3.25rem); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 
 /* ───────── Closing CTA ───────── */
 .cta { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s16); align-items: center; padding: var(--s24) var(--s12); }

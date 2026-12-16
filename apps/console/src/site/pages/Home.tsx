@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { createDoorstepClient } from '@doorstep/shared/api';
+import type { components } from '@doorstep/shared/api-types';
 import { CodePlate } from '../components/CodePlate';
 import { CityMap } from '../components/CityMap';
 import { Btn } from '../components/Chrome';
@@ -22,7 +24,11 @@ function Hero() {
         <span className="eyebrow" data-reveal style={{ '--i': 0 } as never}>Address registry and dispatch, for places without addresses</span>
         <h1 data-reveal style={{ '--i': 1 } as never}>The right <em>door</em>, even where there is no address.</h1>
         <p className="lead" data-reveal style={{ '--i': 2 } as never}>Doorstep gives every building, entrance and unit a short code you can say out loud. A dispatcher turns that code into a walking route to the exact doorway.</p>
-        <div className="hero__cta" data-reveal style={{ '--i': 3 } as never}><Btn to="/try">Try a code</Btn><Btn to="/how" ghost>How it works</Btn></div>
+        <div className="hero__cta" data-reveal style={{ '--i': 3 } as never}>
+          <Btn to="/try">Try a code</Btn>
+          <Btn to="/how" ghost>How it works</Btn>
+          <a className="btn btn--ghost" href="/console">Open Console <Arrow /></a>
+        </div>
         <p className="hero__note" data-reveal style={{ '--i': 4 } as never}>A student project. The pilot site is a college campus standing in for a settlement, and every dispatch here is simulated.</p>
       </div>
       <div style={{ display: 'grid', gap: 16 }} data-reveal>
@@ -105,11 +111,59 @@ function Privacy() {
   );
 }
 
+type PublicStats = components['schemas']['PublicStats'];
+
+function LiveStats() {
+  const [stats, setStats] = useState<PublicStats | null>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const api = createDoorstepClient(window.location.origin);
+    let timer: number;
+
+    async function refresh() {
+      try {
+        const { data } = await api.GET('/public/stats', {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        });
+        if (!controller.signal.aborted) {
+          const valid = data && Number.isInteger(data.structureCount) && Number.isInteger(data.activeIncidentCount);
+          setStats(valid ? data : null);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStats(null);
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 15000);
+      }
+    }
+
+    void refresh();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <Reveal className="live-stats">
+      <div className="live-stats__header">
+        <h3>Live registry and dispatch</h3>
+        <span role="status">{stats === undefined ? 'Connecting to the API…' : stats === null ? 'Live counts unavailable' : 'Updates every 15 seconds'}</span>
+      </div>
+      <dl aria-label="Live counts" className="stats stats--live">
+        <div className="stat"><dt>Structures in registry</dt><dd>{stats?.structureCount.toLocaleString() ?? '—'}</dd></div>
+        <div className="stat"><dt>Active simulated incidents</dt><dd>{stats?.activeIncidentCount.toLocaleString() ?? '—'}</dd></div>
+      </dl>
+    </Reveal>
+  );
+}
+
 function Stats() {
   return (
     <section className="section"><div className="wrap">
       <Reveal className="sec-head"><span className="eyebrow">The pilot, so far</span><h2>A campus standing in for a settlement.</h2></Reveal>
       <div className="stats">{[[55, 'building footprints mapped'], [105, 'footpath segments, still unverified'], [8, 'candidate access points'], [4, 'roles: mapper, reviewer, dispatcher, responder']].map(([n, l], i) => <Reveal key={l as string} i={i} className="stat"><CountUp to={n as number} /><span>{l}</span></Reveal>)}</div>
+      <LiveStats />
       <div style={{ marginTop: 32 }}><Link to="/pilot" className="textlink">Where the pilot stands <Arrow /></Link></div>
     </div></section>
   );
@@ -120,7 +174,7 @@ function Closing() {
   const { state, code: c } = inspect(code);
   return (
     <section className="section" style={{ paddingTop: 0 }}><div className="dark"><div className="wrap cta">
-      <Reveal style={{ display: 'grid', gap: 16 }}><h2>Say a code. See the way.</h2><p className="lead muted">Everything on this site runs in your browser, on an invented settlement. Pick a sample or mistype one on purpose.</p></Reveal>
+      <Reveal style={{ display: 'grid', gap: 16 }}><h2>Say a code. See the way.</h2><p className="lead muted">The map demo runs in your browser, on an invented settlement. Pick a sample or mistype one on purpose.</p></Reveal>
       <Reveal i={1} style={{ display: 'grid', gap: 20 }}>
         <div style={{ ['--ink' as never]: '#25282b' }}><CodePlate value={code} onChange={setCode} samples={samples} selected={c} /></div>
         {state === 'ok' ? <div><Link to="/try" className="btn btn--light">Open it on the map<Arrow /></Link></div> : <div><Btn to="/try" light>Open the full demo</Btn></div>}

@@ -12,6 +12,9 @@ import { PublicReportPage } from './PublicReportPage';
 import { FeedbackReview } from './FeedbackReview';
 import { RegistryReview } from './RegistryReview';
 import { AdminTools } from './AdminTools';
+import { Mark } from './site/components/Icons';
+import '@fontsource-variable/schibsted-grotesk';
+import '@fontsource/dm-mono/400.css';
 import './styles.css';
 
 const origin = import.meta.env.DEV ? 'http://localhost:4010' : window.location.origin;
@@ -76,40 +79,58 @@ function Console() {
   }
 
   return (
-    <main className={account ? 'workspace' : undefined}>
-      <h1>Doorstep Console</h1>
-      {account ? (
-        <>
-          <p>Signed in as {account.username} · {account.role}</p>
-          {connection && <p role="status">Live updates · {connection.replaceAll('-', ' ')}</p>}
-          {(account.role === 'admin' || account.role === 'dispatcher') &&
-            <DispatchQueue origin={origin} token={token} accountId={account.id} revision={dispatchRevision} />}
-          {(account.role === 'reviewer' || account.role === 'admin') &&
-            <>
-              <nav aria-label="Reviewer tools">
-                <button aria-pressed={panel === 'review'} onClick={() => setPanel('review')}>Review captures</button>
-                <button aria-pressed={panel === 'graph'} onClick={() => setPanel('graph')}>Walking graph</button>
-                <button aria-pressed={panel === 'feedback'} onClick={() => setPanel('feedback')}>Field feedback</button>
-                <button aria-pressed={panel === 'registry'} onClick={() => setPanel('registry')}>Registry</button>
-                {account.role === 'admin' && <button aria-pressed={panel === 'admin'} onClick={() => setPanel('admin')}>Administration</button>}
-              </nav>
-              {panel === 'review' ? <Review origin={origin} token={token} revision={reviewRevision} /> :
-                panel === 'graph' ? <GraphReview origin={origin} token={token} revision={graphRevision} /> :
-                  panel === 'registry' ? <RegistryReview origin={origin} token={token} revision={reviewRevision} /> :
-                    panel === 'admin' && account.role === 'admin' ? <AdminTools origin={origin} token={token} /> :
-                      <FeedbackReview origin={origin} token={token} revision={feedbackRevision} />}
-            </>}
-        </>
-      ) : (
-        <form onSubmit={event => void signIn(event)}>
-          <label>Username<input name="username" autoComplete="username" required /></label>
-          <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-          <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-        </form>
-      )}
-      {status && <p role="status">{status}</p>}
-      {!account && <p><a href="/report">Report a location problem</a></p>}
-    </main>
+    <>
+      <header className="console-header">
+        <div className="console-header__inner">
+          <a href="/" className="console-brand"><Mark /> Doorstep</a>
+          <span className="console-tag">Staff console</span>
+          <a href="/" className="console-home">Back to website</a>
+        </div>
+      </header>
+      <main className={account ? 'workspace' : 'console-login'}>
+        <div className="console-intro">
+          <p className="console-eyebrow">{account ? 'Operations' : 'Staff access'}</p>
+          <h1>Doorstep Console</h1>
+          {account ? (
+            <p className="console-subtitle">Signed in as {account.username} · {account.role}</p>
+          ) : (
+            <p className="console-subtitle">Sign in to review captures, manage the registry, or coordinate simulated dispatch.</p>
+          )}
+        </div>
+        {account ? (
+          <>
+            {connection && <p className="console-connection" data-connected={connection === 'connected'} role="status">
+              Live updates · {connection.replaceAll('-', ' ')}
+            </p>}
+            {(account.role === 'admin' || account.role === 'dispatcher') &&
+              <DispatchQueue origin={origin} token={token} accountId={account.id} revision={dispatchRevision} />}
+            {(account.role === 'reviewer' || account.role === 'admin') &&
+              <>
+                <nav className="console-tabs" aria-label="Reviewer tools">
+                  <button aria-pressed={panel === 'review'} onClick={() => setPanel('review')}>Review captures</button>
+                  <button aria-pressed={panel === 'graph'} onClick={() => setPanel('graph')}>Walking graph</button>
+                  <button aria-pressed={panel === 'feedback'} onClick={() => setPanel('feedback')}>Field feedback</button>
+                  <button aria-pressed={panel === 'registry'} onClick={() => setPanel('registry')}>Registry</button>
+                  {account.role === 'admin' && <button aria-pressed={panel === 'admin'} onClick={() => setPanel('admin')}>Administration</button>}
+                </nav>
+                {panel === 'review' ? <Review origin={origin} token={token} revision={reviewRevision} /> :
+                  panel === 'graph' ? <GraphReview origin={origin} token={token} revision={graphRevision} /> :
+                    panel === 'registry' ? <RegistryReview origin={origin} token={token} revision={reviewRevision} /> :
+                      panel === 'admin' && account.role === 'admin' ? <AdminTools origin={origin} token={token} /> :
+                        <FeedbackReview origin={origin} token={token} revision={feedbackRevision} />}
+              </>}
+          </>
+        ) : (
+          <form className="console-login__form" onSubmit={event => void signIn(event)}>
+            <label>Username<input name="username" autoComplete="username" required /></label>
+            <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+            <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          </form>
+        )}
+        {status && <p className="console-message" role="status">{status}</p>}
+        {!account && <p className="console-login__footer"><a href="/report">Report a location problem</a></p>}
+      </main>
+    </>
   );
 }
 

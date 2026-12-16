@@ -15,10 +15,12 @@ This is the implementation baseline for the pilot. The [product design](specs/de
 
 The integrated checkout passed a fresh Compose boot and seed with standard mounts. All nine generated-client Docker smokes passed on that stack, along with 11 API unit tests, seven shared tests, Prism, fixture validation, reproducible code generation, type checking and the console build.
 
+The presentation UI was checked on a separate seeded Compose stack: the homepage links to `/console`, staff sign-in and the dispatch workspace render on a phone-sized viewport, and the homepage's aggregate incident count updates when a simulated incident opens and ends.
+
 ## Decisions to preserve
 
 - Person A owns clients and campus assets. Person B owns services, schema, contracts and processing. Both review cross-boundary changes. See the [work split](specs/work-split.md).
-- OpenAPI and generated client types move together. Mount coverage reached 111 core and six vault operations. Behavioral coverage is tracked separately.
+- OpenAPI and generated client types move together. Mount coverage includes 112 core and six vault operations. Behavioral coverage is tracked separately.
 - The registry owns structures, units, operations, routing, feedback and service measurements. Identity uses the internal vault with separate credentials, auditable scope checks and a separate mobile queue. Dispatcher location views omit per-unit service details.
 - Use server receipt and per-device sequence for merge ordering. Preserve original capture times for review. A granted code survives retirement as a reserved code, and inferred data remains a candidate until reviewed.
 - API processing is idempotent where clients retry. Sync orders record declarations before media, and responder outcomes preserve the original press time across replay.

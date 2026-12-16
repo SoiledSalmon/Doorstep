@@ -60,12 +60,23 @@ assert.equal((await api.POST('/graph/versions/{versionId}/publish', {
   headers: reviewer, params: { path: versionPath, header: intent() }, body: { confirmNewlyUnroutable: [] },
 })).data?.status, 'published');
 
+async function publicStats() {
+  const { data, response } = await api.GET('/public/stats');
+  assert.ok(data);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Object.keys(data).sort(), ['activeIncidentCount', 'structureCount']);
+  assert.ok(Number.isInteger(data.structureCount) && data.structureCount > 0);
+  return data;
+}
+
+const baseline = await publicStats();
 const create = { headers: dispatcher, params: { header: intent() }, body: { source: 'manual' as const } };
 const created = await api.POST('/incidents', create);
 assert.equal(created.response.status, 201, JSON.stringify(created.error));
 assert.ok(created.data);
 const path = { incidentId: created.data.id };
 assert.equal((await api.POST('/incidents', create)).data?.id, path.incidentId);
+assert.deepEqual(await publicStats(), { ...baseline, activeIncidentCount: baseline.activeIncidentCount + 1 });
 const lock = await api.POST('/incidents/{incidentId}/lock', {
   headers: secondDispatcher, params: { path, header: intent() }, body: {},
 });
@@ -147,6 +158,7 @@ assert.ok(queueCursor);
 const submit = await api.POST('/public/responder/{token}/outcome', outcome);
 assert.equal(submit.response.status, 201, JSON.stringify(submit.error));
 assert.deepEqual((await api.POST('/public/responder/{token}/outcome', outcome)).data, submit.data);
+assert.deepEqual(await publicStats(), baseline);
 const upload = (access: typeof link, id = photoId) => api.PUT('/public/responder/{token}/photos/{photoId}', {
   headers: { 'Content-Type': 'image/jpeg' },
   params: { path: { ...access, photoId: id }, header: { 'X-Content-Sha256': digest } },
