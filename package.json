@@ -26,5 +26,14 @@
     "openapi-typescript": "^7.10.0",
     "typescript": "^5.9.0",
     "yaml": "^2.8.0"
+  },
+  "overrides": {
+    "semver@7": "~7.8.6",
+    "@expo/metro-config": {
+      "postcss": "~8.5.35"
+    },
+    "postman-collection": {
+      "lodash": "~4.18.1"
+    }
   }
 }
