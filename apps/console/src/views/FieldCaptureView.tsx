@@ -288,7 +288,7 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
             </p>
           </div>
           <span className={`badge ${deviceId ? 'confirmed' : 'pending'}`}>
-            {deviceId ? 'device enrolled' : 'enrolling…'}
+            {deviceId ? 'Ready to capture' : 'Setting up…'}
           </span>
         </div>
       </div>
@@ -314,19 +314,22 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
                 {locating ? 'Finding you…' : 'Use my location'}
               </button>
             </div>
-            <div className="row" style={{ marginBottom: '.9rem' }}>
-              <label style={{ flex: '1 1 6.5rem' }}>Latitude
-                <input inputMode="decimal" value={manual.lat} placeholder="12.97460"
-                  onChange={event => setManual(current => ({ ...current, lat: event.target.value }))} />
-              </label>
-              <label style={{ flex: '1 1 6.5rem' }}>Longitude
-                <input inputMode="decimal" value={manual.lon} placeholder="77.58790"
-                  onChange={event => setManual(current => ({ ...current, lon: event.target.value }))} />
-              </label>
-              <button type="button" className="ghost" disabled={!manual.lat || !manual.lon} onClick={applyManual}>
-                Place point
-              </button>
-            </div>
+            <details className="disclosure">
+              <summary className="small muted">Type coordinates instead</summary>
+              <div className="row" style={{ marginTop: '.6rem' }}>
+                <label style={{ flex: '1 1 6.5rem' }}>Latitude
+                  <input inputMode="decimal" value={manual.lat} placeholder="12.97460"
+                    onChange={event => setManual(current => ({ ...current, lat: event.target.value }))} />
+                </label>
+                <label style={{ flex: '1 1 6.5rem' }}>Longitude
+                  <input inputMode="decimal" value={manual.lon} placeholder="77.58790"
+                    onChange={event => setManual(current => ({ ...current, lon: event.target.value }))} />
+                </label>
+                <button type="button" className="ghost" disabled={!manual.lat || !manual.lon} onClick={applyManual}>
+                  Place point
+                </button>
+              </div>
+            </details>
             <form onSubmit={event => { event.preventDefault(); void submit(); }}>
               <label>Name
                 <input value={form.landmarkName} maxLength={120} required
@@ -376,15 +379,13 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
               </div>
             </form>
             {message && <p className="notice" role="status" style={{ marginTop: '.8rem' }}>{message}</p>}
-            {results.length > 0 && (
+            {results.some(row => row.status !== 'applied' && row.status !== 'duplicate') && (
               <ul className="list" style={{ marginTop: '.8rem' }}>
-                {results.map(row => (
+                {results.filter(row => row.status !== 'applied' && row.status !== 'duplicate').map(row => (
                   <li key={row.clientOpId}>
                     <div className="unit-row">
-                      <span className="mono small">seq {row.seq}</span>
-                      <span className={`badge ${row.status === 'applied' ? 'confirmed' : row.status === 'deferred' ? 'pending' : 'retired'}`}>
-                        {row.status}
-                      </span>
+                      <span className="small">Could not save</span>
+                      <span className="badge retired">{row.error?.code ?? row.status}</span>
                     </div>
                   </li>
                 ))}

@@ -29,10 +29,10 @@ type Tab = 'settlement' | 'dispatch' | 'verification' | 'capture' | 'walk' | 'ro
 const TABS: { id: Tab; label: string }[] = [
   { id: 'settlement', label: 'Settlement' },
   { id: 'dispatch', label: 'Dispatch' },
-  { id: 'verification', label: 'Verification loop' },
-  { id: 'capture', label: 'Field capture' },
-  { id: 'walk', label: 'Walk routes' },
-  { id: 'routes', label: 'Routes' },
+  { id: 'verification', label: 'Verification' },
+  { id: 'capture', label: 'Capture' },
+  { id: 'walk', label: 'Record a walk' },
+  { id: 'routes', label: 'Build routes' },
 ];
 
 function tabsFor(role: string) {

@@ -344,3 +344,16 @@ section[aria-label="Incident details"] li > button {
   body .unit-code-card { position: absolute; inset: 1rem; }
   body .unit-code-card button { display: none; }
 }
+
+/* Secondary controls stay folded away until someone asks for them. */
+.disclosure > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .2rem 0;
+}
+.disclosure > summary::-webkit-details-marker { display: none; }
+.disclosure > summary::before { content: '▸'; font-size: .7em; color: var(--slate); }
+.disclosure[open] > summary::before { content: '▾'; }
