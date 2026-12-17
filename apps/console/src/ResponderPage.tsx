@@ -223,20 +223,19 @@ export function ResponderPage({ origin, token }: { origin: string; token: string
 
   return <main className="public-page">
     <span className="public-brand">Doorstep · dispatch</span>
-    <h1>Doorstep dispatch</h1>
+    <h1>{token.length <= 8 ? 'Job ' + token.toUpperCase() : 'Dispatch job'}</h1>
     {view && <>
       <h2>{view.code}{view.unitNumber ? ' · Unit ' + view.unitNumber : ''}</h2>
       {view.entranceLabel && <p className="muted">{view.entranceLabel}</p>}
       {view.hasEntrancePhoto && <img className="door-photo" alt="Mapped entrance"
         src={origin + '/api/v1/public/responder/' + encodeURIComponent(token) + '/entrance-photo'} />}
       {view.route ? <RouteSteps route={view.route} /> : <p>{messageForError(view.routeUnavailableReason ?? undefined)}</p>}
-      {view.destination && <p>Destination {view.destination.coordinates[1].toFixed(5)}, {view.destination.coordinates[0].toFixed(5)}</p>}
       {pending
         ? <button disabled={busy} onClick={() => void send(pending)}>Retry saved outcome</button>
         : view.outcomeRecorded
           ? <p>Recorded {view.outcomeRecorded === 'reached' ? 'reached' : 'could not find'}.</p>
           : <form onSubmit={event => void record(event)}>
-            <label>Evidence photo<input name="photo" type="file" accept="image/*" /></label>
+            <label>Add a photo (optional)<input name="photo" type="file" accept="image/*" /></label>
             <button type="button" disabled={busy} onClick={() => {
               setBusy(true);
               void browserPosition().then(point => { setPosition(point); setMessage('Position captured.'); })

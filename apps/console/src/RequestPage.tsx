@@ -72,9 +72,11 @@ export function RequestPage({ origin }: { origin: string }) {
   if (reference) {
     return (
       <main className="public-page">
+        <span className="public-brand">Doorstep · request help</span>
         <h1>Help is on the way</h1>
         <p>Your request reached the dispatch desk. Quote this reference if you call again.</p>
-        <p className="mono" style={{ fontSize: '1.6rem', letterSpacing: '.12em' }}>{reference}</p>
+        <p className="small muted" style={{ marginBottom: '.2rem' }}>Your reference</p>
+        <p className="mono" style={{ fontSize: '1.8rem', letterSpacing: '.14em', margin: 0 }}>{reference}</p>
         <p className="small muted">Keep your phone with you. A responder will follow up on the number you gave.</p>
         <button type="button" className="ghost" onClick={() => { setReference(''); setPosition(undefined);
           setForm({ name: '', phone: '', kind: 'medical', note: '' }); }}>
@@ -86,6 +88,7 @@ export function RequestPage({ origin }: { origin: string }) {
 
   return (
     <main className="public-page">
+      <span className="public-brand">Doorstep · request help</span>
       <h1>Request help</h1>
       <p className="muted">Tell the dispatch desk where you are and what has happened. No account needed.</p>
       <form onSubmit={submit}>
@@ -111,8 +114,8 @@ export function RequestPage({ origin }: { origin: string }) {
             {locating ? 'Finding you…' : position ? 'Location attached' : 'Attach my location'}
           </button>
           {position && (
-            <span className="small muted mono">
-              {position.lat.toFixed(5)}, {position.lon.toFixed(5)} · ±{position.accuracyM} m
+            <span className="small muted">
+              Location attached · within {Math.round(position.accuracyM)} m
             </span>
           )}
         </div>
