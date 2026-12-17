@@ -5,12 +5,16 @@ import { fixtureJpeg } from './smoke-fixture-jpeg.mts';
 
 const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080');
 const intent = () => ({ 'Idempotency-Key': randomUUID() });
-const signin = async (username: string) => {
-  const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });
+const signin = async (username: string, password = 'changeme') => {
+  const { data } = await api.POST('/auth/login', { body: { username, password } });
   assert.ok(data);
   return { Authorization: 'Bearer ' + data.accessToken };
 };
-const [mapper, peer, reviewer] = await Promise.all(['mapper-1', 'mapper-2', 'reviewer-1'].map(signin));
+const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
+assert.ok(adminPassword, 'Set DOORSTEP_SMOKE_ADMIN_PASSWORD for this smoke.');
+const [mapper, peer, admin] = await Promise.all([
+  signin('mapper-1'), signin('mapper-2'), signin('admin', adminPassword),
+]);
 const zoneId = (await api.GET('/zones', { headers: mapper })).data?.[0]?.id;
 assert.ok(zoneId);
 const deviceId = randomUUID();
@@ -43,7 +47,7 @@ assert.ok(first.data?.photoUploadToken);
 assert.deepEqual((await api.POST('/public/reports', submission)).data, first.data);
 const grievanceId = first.data.reportId;
 const getReport = (id: string) => api.GET('/grievances/{grievanceId}', {
-  headers: reviewer, params: { path: { grievanceId: id } },
+  headers: admin, params: { path: { grievanceId: id } },
 });
 const initial = (await getReport(grievanceId)).data;
 assert.ok(initial?.locationMismatch && initial.photoPending);
@@ -69,7 +73,7 @@ const other = await api.POST('/grievances', { headers: peer, params: { header: i
 assert.equal(other.response.status, 201, JSON.stringify(other.error));
 assert.equal((await getReport(mapperReport)).data?.status, 'corroborating');
 assert.ok(other.data && other.data.corroboratedBy?.includes(mapperReport));
-const decision = { headers: reviewer, params: { path: { grievanceId: mapperReport }, header: intent() },
+const decision = { headers: admin, params: { path: { grievanceId: mapperReport }, header: intent() },
   body: { decision: 'confirmed' as const } };
 const decided = await api.POST('/grievances/{grievanceId}/decision', decision);
 assert.ok(decided.data?.taskId, JSON.stringify(decided.error));

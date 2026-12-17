@@ -19,7 +19,7 @@ from app.security import get_current_account, require_reviewer, require_staff
 from app.registry_edits import lock_cursor, log_entities
 from app.registry_query import can_view
 from app.devices import verify_device_not_revoked
-from app.models import AuditLog, Grievance, Photo, ResidentBinding, Structure, Device, Account
+from app.models import AuditLog, Grievance, Photo, ResidentBinding, Structure, Device, Account, Entrance
 from app.residents import authenticated_reporter
 
 router = APIRouter(prefix="/photos", tags=["photos"])
@@ -146,6 +146,15 @@ async def upload_photo(
     photo.thumbnail_path = thumbnail_path
     photo.uploaded_at = func.now()
     photo.uploaded_by = device.id
+
+    # The first photo of a building becomes its door photo, so responders and
+    # staff see the same view the mapper captured. Later photos stay in the gallery.
+    entrance = await db.scalar(select(Entrance).where(
+        Entrance.structure_id == photo.structure_id, Entrance.is_primary.is_(True),
+    ).order_by(Entrance.created_at).limit(1))
+    if entrance and not entrance.photo_id:
+        entrance.photo_id = photo.id
+        entrance.photo_missing = False
 
     await db.commit()
 

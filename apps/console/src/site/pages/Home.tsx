@@ -162,7 +162,7 @@ function Stats() {
   return (
     <section className="section"><div className="wrap">
       <Reveal className="sec-head"><span className="eyebrow">The pilot, so far</span><h2>A campus standing in for a settlement.</h2></Reveal>
-      <div className="stats">{[[55, 'building footprints mapped'], [105, 'footpath segments, still unverified'], [8, 'candidate access points'], [4, 'roles: mapper, reviewer, dispatcher, responder']].map(([n, l], i) => <Reveal key={l as string} i={i} className="stat"><CountUp to={n as number} /><span>{l}</span></Reveal>)}</div>
+      <div className="stats">{[[55, 'building footprints mapped'], [105, 'footpath segments, still unverified'], [8, 'candidate access points'], [3, 'roles: mapper, dispatcher, admin']].map(([n, l], i) => <Reveal key={l as string} i={i} className="stat"><CountUp to={n as number} /><span>{l}</span></Reveal>)}</div>
       <LiveStats />
       <div style={{ marginTop: 32 }}><Link to="/pilot" className="textlink">Where the pilot stands <Arrow /></Link></div>
     </div></section>

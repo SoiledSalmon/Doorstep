@@ -106,7 +106,7 @@ export function PublicReportPage({ origin }: { origin: string }) {
     }
   }
 
-  return <main>
+  return <main className="public-page">
     <h1>Report a location problem</h1>
     {pending ? <button disabled={busy} onClick={() => void send(pending)}>Retry report</button> :
       <form onSubmit={event => void submit(event)}>

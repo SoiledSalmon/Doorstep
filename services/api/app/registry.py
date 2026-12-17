@@ -144,7 +144,7 @@ async def lookup_code(
 
     # Get service records
     services = []
-    if account.role in (AccountRole.reviewer, AccountRole.admin):
+    if account.role == AccountRole.admin:
         services = (await db.scalars(select(ServiceRecord).where(ServiceRecord.structure_id == structure.id,
                                                  ServiceRecord.archived_at.is_(None)))).all()
 
@@ -220,7 +220,7 @@ async def get_structure(
     units = unit_result.scalars().all()
 
     services = []
-    if account.role in (AccountRole.reviewer, AccountRole.admin):
+    if account.role == AccountRole.admin:
         services = (await db.scalars(select(ServiceRecord).where(ServiceRecord.structure_id == structure.id,
                                                  ServiceRecord.archived_at.is_(None)))).all()
 

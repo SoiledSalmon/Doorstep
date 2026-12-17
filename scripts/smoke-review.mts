@@ -4,10 +4,12 @@ import { createDoorstepClient } from '../packages/shared/src/api.ts';
 
 const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18000');
 const mapper = await api.POST('/auth/login', { body: { username: 'mapper-1', password: 'changeme' } });
-const reviewer = await api.POST('/auth/login', { body: { username: 'reviewer-1', password: 'changeme' } });
-assert.ok(mapper.data && reviewer.data);
+const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
+assert.ok(adminPassword, 'Set DOORSTEP_SMOKE_ADMIN_PASSWORD for this smoke.');
+const admin = await api.POST('/auth/login', { body: { username: 'admin', password: adminPassword } });
+assert.ok(mapper.data && admin.data);
 const mapperHeaders = { Authorization: 'Bearer ' + mapper.data.accessToken };
-const reviewerHeaders = { Authorization: 'Bearer ' + reviewer.data.accessToken };
+const adminHeaders = { Authorization: 'Bearer ' + admin.data.accessToken };
 const device = randomUUID();
 assert.equal((await api.POST('/devices', {
   headers: mapperHeaders, body: { deviceId: device, label: 'Review propagation smoke' },
@@ -37,20 +39,20 @@ const push = await api.POST('/sync/push', {
 assert.deepEqual(push.data?.results.map(result => result.status), ['applied', 'applied'], JSON.stringify(push.error || push.data));
 
 const { data: duplicates } = await api.GET('/review/items', {
-  headers: reviewerHeaders, params: { query: { zoneId, lane: 'duplicate', limit: 500 } },
+  headers: adminHeaders, params: { query: { zoneId, lane: 'duplicate', limit: 500 } },
 });
 const item = duplicates?.data.find(row => row.structure.id === ids[0]);
 assert.ok(item?.duplicateCandidateIds[0]);
 const candidateId = item.duplicateCandidateIds[0];
 const { data: candidate } = await api.GET('/review/duplicates/{candidateId}', {
-  headers: reviewerHeaders, params: { path: { candidateId } },
+  headers: adminHeaders, params: { path: { candidateId } },
 });
 assert.ok(candidate);
 assert.deepEqual(new Set([candidate.structureA.id, candidate.structureB.id]), new Set(ids));
 
 async function approve(structureId: string, version: number) {
   return api.POST('/review/approvals', {
-    headers: reviewerHeaders, params: { header: { 'Idempotency-Key': randomUUID() } },
+    headers: adminHeaders, params: { header: { 'Idempotency-Key': randomUUID() } },
     body: { items: [{ structureId, version }] },
   });
 }
@@ -59,7 +61,7 @@ const blocked = await approve(ids[0], item.structure.version);
 assert.equal(blocked.data?.results[0].error?.error.code, 'DUPLICATE_UNDECIDED');
 async function markDistinct() {
   return api.POST('/review/duplicates/{candidateId}/decision', {
-    headers: reviewerHeaders, params: { path: { candidateId }, header: { 'Idempotency-Key': randomUUID() } },
+    headers: adminHeaders, params: { path: { candidateId }, header: { 'Idempotency-Key': randomUUID() } },
     body: { decision: 'distinct', version: candidate!.version },
   });
 }

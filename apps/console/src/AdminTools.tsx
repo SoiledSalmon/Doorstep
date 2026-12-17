@@ -6,7 +6,7 @@ import { messageForError } from '@doorstep/shared/errors';
 import type { components } from '@doorstep/shared/api-types';
 
 type Schema = components['schemas'];
-const roles: Schema['StaffRole'][] = ['mapper', 'reviewer', 'dispatcher', 'admin'];
+const roles: Schema['StaffRole'][] = ['mapper', 'dispatcher', 'admin'];
 
 export function AdminTools({ origin, token }: { origin: string; token: string }) {
   const api = createDoorstepClient(origin);

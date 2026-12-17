@@ -19,10 +19,10 @@ from app.models import (Account, AccountRole, AuditLog, Incident, IncidentStatus
 from app.registry_data import retired_code_data, structure_data, unit_data
 from app.registry_edits import Intent, lock_cursor, log_entities
 from app.registry_query import can_view
-from app.security import require_reviewer, require_role, require_staff
+from app.security import require_reviewer, require_ops, require_role, require_staff
 
 router = APIRouter(tags=["registry"])
-code_card_reader = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.mapper)
+code_card_reader = require_role(AccountRole.admin, AccountRole.mapper)
 
 
 class Retirement(BaseModel):
@@ -32,7 +32,7 @@ class Retirement(BaseModel):
 
 @router.post("/structures/{structure_id}/retirement")
 async def retire(structure_id: UUID, body: Retirement, intent: Intent, db: AsyncSession = Depends(get_registry_db),
-                 actor: Account = Depends(require_reviewer)):
+                 actor: Account = Depends(require_ops)):
     await lock_cursor(db)
     structure = await db.get(Structure, structure_id, with_for_update=True)
     if not structure:
@@ -89,6 +89,53 @@ async def retire(structure_id: UUID, body: Retirement, intent: Intent, db: Async
                                                      "result": result}))
     await db.commit()
     return result
+
+
+class Decline(BaseModel):
+    note: str | None = Field(None, max_length=500)
+
+
+@router.post("/structures/{structure_id}/decline")
+async def decline(structure_id: UUID, body: Decline | None = None,
+                  db: AsyncSession = Depends(get_registry_db), actor: Account = Depends(require_ops)):
+    """Reject a capture without pretending the building existed.
+
+    Only applies to captures that were never approved (pending_review, candidate).
+    The record is kept for the audit trail, but leaves the map and the approval queue.
+    """
+    await lock_cursor(db)
+    structure = await db.get(Structure, structure_id, with_for_update=True)
+    if not structure:
+        raise HTTPException(404)
+    if structure.status not in (StructureStatus.pending_review, StructureStatus.candidate):
+        return error_response("STRUCTURE_NOT_PENDING", status_code=409)
+
+    now = datetime.now(timezone.utc)
+    structure.status = StructureStatus.retired
+    structure.verification_method = "declined"
+    structure.updated_at = now
+
+    units = (await db.scalars(select(Unit).where(Unit.structure_id == structure.id))).all()
+    unit_ids = [unit.id for unit in units]
+    for unit in units:
+        unit.status = "retired"
+    bindings = (await db.scalars(select(ResidentBinding).where(
+        ResidentBinding.unit_id.in_(unit_ids), ResidentBinding.status == "active"))).all()
+    for binding in bindings:
+        binding.status, binding.revoked_by, binding.revoked_at = "revoked", actor.role.value, now
+    tasks = (await db.scalars(select(Task).where(Task.structure_id == structure.id, Task.status.in_(
+        [TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress])))).all()
+    for task in tasks:
+        task.status = TaskStatus.cancelled
+
+    await log_entities(db, structure.zone_id, actor.id,
+                       [("structures", structure.id, "UPDATE")] + [("tasks", task.id, "UPDATE") for task in tasks])
+    db.add(AuditLog(account_id=actor.id, action="structure.declined", target_type="structure",
+                    target_id=structure.id, details={"noteSupplied": bool(body and body.note)}))
+    await append_event(db, "review.item_decided", {"structureId": str(structure.id)},
+                       (AccountRole.admin, AccountRole.dispatcher))
+    await db.commit()
+    return jsonable_encoder({"structure": structure_data(structure)})
 
 
 async def scoped_unit(db, actor, unit_id):

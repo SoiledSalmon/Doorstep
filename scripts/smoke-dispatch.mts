@@ -7,13 +7,15 @@ import { createDoorstepClient } from '../packages/shared/src/api.ts';
 const origin = process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080';
 const api = createDoorstepClient(origin);
 const intent = () => ({ 'Idempotency-Key': randomUUID() });
-const signIn = async (username: string) => {
-  const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });
+const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
+assert.ok(adminPassword, 'Set DOORSTEP_SMOKE_ADMIN_PASSWORD for this smoke.');
+const signIn = async (username: string, password = 'changeme') => {
+  const { data } = await api.POST('/auth/login', { body: { username, password } });
   assert.ok(data);
   return { Authorization: 'Bearer ' + data.accessToken };
 };
-const [dispatcher, secondDispatcher, reviewer, mapper] = await Promise.all([
-  signIn('dispatcher-1'), signIn('dispatcher-2'), signIn('reviewer-1'), signIn('mapper-1'),
+const [dispatcher, secondDispatcher, admin, mapper] = await Promise.all([
+  signIn('dispatcher-1'), signIn('dispatcher-2'), signIn('admin', adminPassword), signIn('mapper-1'),
 ]);
 const zoneId = (await api.GET('/zones', { headers: mapper })).data?.[0].id;
 assert.ok(zoneId);
@@ -44,20 +46,20 @@ const trace = await api.POST('/sync/push', {
 assert.equal(trace.data?.results[0].status, 'applied', JSON.stringify(trace.error ?? trace.data));
 
 const build = await api.POST('/graph/versions', {
-  headers: reviewer, params: { header: intent() }, body: { zoneId, mode: 'build' },
+  headers: admin, params: { header: intent() }, body: { zoneId, mode: 'build' },
 });
 assert.ok(build.data, JSON.stringify(build.error));
 const versionPath = { versionId: build.data.id };
 let status = '';
 for (let attempt = 0; attempt < 30; attempt++) {
-  const { data } = await api.GET('/graph/versions/{versionId}', { headers: reviewer, params: { path: versionPath } });
+  const { data } = await api.GET('/graph/versions/{versionId}', { headers: admin, params: { path: versionPath } });
   status = data?.status ?? '';
   if (status !== 'building') break;
   await delay(400);
 }
 assert.equal(status, 'draft');
 assert.equal((await api.POST('/graph/versions/{versionId}/publish', {
-  headers: reviewer, params: { path: versionPath, header: intent() }, body: { confirmNewlyUnroutable: [] },
+  headers: admin, params: { path: versionPath, header: intent() }, body: { confirmNewlyUnroutable: [] },
 })).data?.status, 'published');
 
 async function publicStats() {

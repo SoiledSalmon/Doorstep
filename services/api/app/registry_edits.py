@@ -15,13 +15,13 @@ from app.database import get_registry_db
 from app.errors import error_response
 from app.live import append_event
 from app.models import Account, AccountRole, AuditLog, ChangeLog, Structure, StructureFieldEdit, StructureStatus, Zone
-from app.registry_data import version
-from app.security import require_reviewer
+from app.registry_data import structure_data, version
+from app.security import require_ops, require_reviewer
 
 router = APIRouter(tags=["review", "registry"])
 FIELDS = {"material": "material", "floors": "floors", "colour": "colour", "landmarkName": "landmark_name",
           "footprint": "footprint", "centroid": "centroid"}
-REVIEWERS = (AccountRole.admin, AccountRole.reviewer)
+REVIEWERS = (AccountRole.admin,)
 Intent = Annotated[UUID, Header(alias="Idempotency-Key")]
 
 
@@ -200,3 +200,57 @@ async def decide(edit_id: UUID, body: Decision, intent: Intent, db: AsyncSession
     result = jsonable_encoder(review_data(row))
     await db.commit()
     return result
+
+
+class AdminEdit(BaseModel):
+    """Direct correction by operations staff — no mapper round-trip."""
+    landmarkName: str | None = Field(None, max_length=120)
+    material: str | None = Field(None, max_length=40)
+    floors: int | None = Field(None, ge=0, le=200)
+    colour: str | None = Field(None, max_length=40)
+    centroid: dict | None = None
+    footprint: dict | None = None
+
+
+@router.patch("/structures/{structure_id}")
+async def admin_edit(structure_id: UUID, body: AdminEdit, intent: Intent,
+                     db: AsyncSession = Depends(get_registry_db), actor: Account = Depends(require_ops)):
+    """Apply a field correction immediately, keeping the same history the mapper flow writes."""
+    await lock_cursor(db)
+    structure = await db.get(Structure, structure_id, with_for_update=True)
+    if not structure:
+        raise HTTPException(404)
+    if structure.status == StructureStatus.retired or structure.merged_into:
+        return error_response("STRUCTURE_RETIRED", status_code=409)
+    changes = {field: value for field, value in body.model_dump().items() if value is not None}
+    if not changes:
+        return error_response("VALIDATION_ERROR", status_code=422)
+    for field in ("footprint", "centroid"):
+        if field in changes and not await shape_is_covered(db, structure, changes[field], field):
+            return error_response("OUTSIDE_ZONE", status_code=422)
+
+    now = datetime.now(timezone.utc)
+    next_version = int(now.timestamp() * 1_000_000)
+    applied = []
+    for field, new in changes.items():
+        attr = FIELDS[field]
+        previous = getattr(structure, attr)
+        if new == previous:
+            continue
+        setattr(structure, attr, new)
+        db.add(event(structure, structure, field, new, previous,
+                     {"id": str(actor.id), "kind": "account"}, None, now, "applied",
+                     edit_version=next_version, kind="admin_edit"))
+        applied.append(field)
+    if not applied:
+        return jsonable_encoder({"structure": structure_data(structure)})
+
+    structure.updated_at = now
+    structure.needs_verification = False
+    await log_entities(db, structure.zone_id, actor.id, [("structures", structure.id, "UPDATE")])
+    db.add(AuditLog(account_id=actor.id, action="structure.admin_edit", target_type="structure",
+                    target_id=structure.id, details={"fields": applied}))
+    await append_event(db, "registry.structure_updated", {"structureId": str(structure.id)},
+                       (AccountRole.admin, AccountRole.dispatcher))
+    await db.commit()
+    return jsonable_encoder({"structure": structure_data(structure)})

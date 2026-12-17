@@ -18,7 +18,7 @@ from app.security import require_reviewer, require_role
 from app.walk_graph import build_trace_graph, snap
 
 router = APIRouter(prefix="/graph", tags=["graph"])
-require_graph_view = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
+require_graph_view = require_role(AccountRole.admin, AccountRole.dispatcher)
 
 
 class BuildRequest(BaseModel):

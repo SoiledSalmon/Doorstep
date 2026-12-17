@@ -49,7 +49,7 @@ const messages = {
   GRAPH_NOT_DRAFT: "Open a draft graph to make edits.",
   GRAPH_BUILD_IN_PROGRESS: "Wait for the current graph build to finish.",
   PUBLISH_NEEDS_CONFIRMATION: "Review the newly unroutable entrances and confirm.",
-  NO_GRAPH_PUBLISHED: "Ask a reviewer to publish the walkable graph.",
+  NO_GRAPH_PUBLISHED: "Walking directions are not ready for this area yet. Use the map to find the door.",
   OUTSIDE_NETWORK: "Verify the entrance or access point on the map.",
   NO_ROUTE: "No walkable route was found. Verify the access point and entrance.",
   ORIGIN_INVALID: "Select an access point for this zone.",

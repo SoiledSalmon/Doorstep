@@ -8,7 +8,7 @@ export function subscribeToEvents(
   origin: string,
   token: string,
   onEvent: (event: LiveEvent) => void,
-  onStatus: (status: 'connecting' | 'connected' | 'reconnecting' | 'sign-in-required') => void,
+  onStatus: (status: 'connecting' | 'connected' | 'reconnecting' | 'sign-in-required' | 'no-feed') => void,
 ): () => void {
   const api = createDoorstepClient(origin);
   const abort = new AbortController();
@@ -36,7 +36,10 @@ export function subscribeToEvents(
       const ticket = await api.POST('/live/tickets', { headers: auth, signal: abort.signal });
       if (abort.signal.aborted) return;
       if (!ticket.data) {
-        if ([401, 403].includes(ticket.response.status)) onStatus('sign-in-required');
+        // 401 means the session is gone. 403 means this role simply has no live
+        // feed (mappers), which is not a reason to sign the user out.
+        if (ticket.response.status === 401) onStatus('sign-in-required');
+        else if (ticket.response.status === 403) onStatus('no-feed');
         else reconnect();
         return;
       }

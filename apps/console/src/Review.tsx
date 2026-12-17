@@ -7,7 +7,7 @@ type Item = components['schemas']['ReviewItem'];
 type Candidate = components['schemas']['DuplicateCandidateDetail'];
 
 const structureName = (structure: components['schemas']['Structure']) =>
-  structure.landmarkName || structure.code || 'Building ' + structure.id.slice(0, 6);
+  structure.landmarkName || structure.code || 'Building ' + structure.id.slice(-4).toUpperCase();
 
 export function Review({ origin, token, revision }: { origin: string; token: string; revision: number }) {
   const [lane, setLane] = useState<'clear' | 'duplicate'>('clear');

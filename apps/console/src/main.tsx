@@ -1,17 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createDoorstepClient } from '@doorstep/shared/api';
 import { messageForError } from '@doorstep/shared/errors';
 import { subscribeToEvents } from './live';
-import { Review } from './Review';
-import { GraphReview } from './GraphReview';
-import { DispatchQueue } from './DispatchQueue';
 import { ResponderPage } from './ResponderPage';
 import { LocationSharePage } from './LocationSharePage';
 import { PublicReportPage } from './PublicReportPage';
-import { FeedbackReview } from './FeedbackReview';
-import { RegistryReview } from './RegistryReview';
-import { AdminTools } from './AdminTools';
+import { RequestPage } from './RequestPage';
+import { ResponderLanding } from './ResponderLanding';
+import { SettlementView } from './views/SettlementView';
+import { DispatchView } from './views/DispatchView';
+import { VerificationView } from './views/VerificationView';
+import { StructureDetailPage } from './views/StructureDetailPage';
+import { FieldCaptureView } from './views/FieldCaptureView';
+import { WalkRouteView } from './views/WalkRouteView';
+import { GraphReview } from './GraphReview';
 import { Mark } from './site/components/Icons';
 import '@fontsource-variable/schibsted-grotesk';
 import '@fontsource/dm-mono/400.css';
@@ -20,35 +23,90 @@ import './styles.css';
 const origin = import.meta.env.DEV ? 'http://localhost:4010' : window.location.origin;
 const api = createDoorstepClient(origin);
 
+type Account = { id: string; username: string; role: string };
+type Tab = 'settlement' | 'dispatch' | 'verification' | 'capture' | 'walk' | 'routes';
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'settlement', label: 'Settlement' },
+  { id: 'dispatch', label: 'Dispatch' },
+  { id: 'verification', label: 'Verification loop' },
+  { id: 'capture', label: 'Field capture' },
+  { id: 'walk', label: 'Walk routes' },
+  { id: 'routes', label: 'Routes' },
+];
+
+function tabsFor(role: string) {
+  if (role === 'mapper') return TABS.filter(item => item.id === 'capture' || item.id === 'walk');
+  if (role === 'dispatcher') return TABS.filter(item => item.id !== 'capture' && item.id !== 'walk' && item.id !== 'routes');
+  return TABS;
+}
+
 function Console() {
-  const [account, setAccount] = useState<{ id: string; username: string; role: string }>();
+  const [account, setAccount] = useState<Account>();
+  const [token, setToken] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [token, setToken] = useState('');
   const [connection, setConnection] = useState('');
-  const [dispatchRevision, setDispatchRevision] = useState(0);
-  const [reviewRevision, setReviewRevision] = useState(0);
-  const [graphRevision, setGraphRevision] = useState(0);
-  const [feedbackRevision, setFeedbackRevision] = useState(0);
-  const [panel, setPanel] = useState<'review' | 'graph' | 'feedback' | 'registry' | 'admin'>('review');
+  const [tab, setTab] = useState<Tab>('settlement');
+  const [revision, setRevision] = useState(0);
+  const [counts, setCounts] = useState<{ pending: number; open: number; tasks: number }>({ pending: 0, open: 0, tasks: 0 });
+  const [path, setPath] = useState(window.location.pathname);
+
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigate = (next: string) => {
+    window.history.pushState({}, '', next);
+    setPath(next);
+  };
+  const detailMatch = /^\/console\/structures\/([0-9a-fA-F-]{36})\/?$/.exec(path);
+
+  const headers = useMemo(() => ({ Authorization: 'Bearer ' + token }), [token]);
 
   useEffect(() => {
     if (!token || !account || account.role === 'mapper') return;
     return subscribeToEvents(origin, token, event => {
-      if (event.type.startsWith('graph.')) setGraphRevision(value => value + 1);
-      if (event.type.startsWith('grievance.') || event.type.startsWith('task.')) setFeedbackRevision(value => value + 1);
-      if (event.type.startsWith('review.') || event.type.startsWith('edit_review.')) setReviewRevision(value => value + 1);
-      if ((event.type.startsWith('incident.') || event.type === 'system.public_address_changed')) setDispatchRevision(value => value + 1);
+      if (event.type.startsWith('graph.') || event.type.startsWith('review.') ||
+          event.type.startsWith('incident.') || event.type.startsWith('grievance.') ||
+          event.type.startsWith('task.')) {
+        setRevision(value => value + 1);
+      }
     }, state => {
       setConnection(state);
       if (state === 'sign-in-required') {
         setAccount(undefined);
         setToken('');
-        setStatus('Sign in again to resume live updates.');
+        setStatus('Please sign in again to resume live updates.');
       }
     });
   }, [token, account]);
 
+  useEffect(() => {
+    if (!token || !account || account.role === 'mapper') return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    api.GET('/zones', { headers, signal })
+      .then(async ({ data: list }) => {
+        if (signal.aborted || !list?.length) return;
+        const [structures, incidents, tasks] = await Promise.all([
+          api.GET('/structures', { headers, signal, params: { query: {
+            zoneId: list[0].id, status: 'pending_review,candidate' as never, limit: 200 } } }),
+          api.GET('/incidents', { headers, signal, params: { query: { limit: 30 } } }),
+          api.GET('/tasks', { headers, signal, params: { query: { status: 'open,assigned' as never, limit: 40 } } }),
+        ]);
+        if (signal.aborted) return;
+        setCounts({
+          pending: structures.data?.data.length ?? 0,
+          open: (incidents.data?.data ?? []).filter(i => !['closed', 'cancelled'].includes(i.status)).length,
+          tasks: tasks.data?.data.length ?? 0,
+        });
+      })
+      .catch(() => { /* counts are a nicety */ });
+    return () => controller.abort();
+  }, [token, account, revision, headers]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,12 +119,9 @@ function Console() {
         body: { username: String(fields.get('username')).trim(), password: String(fields.get('password')) },
       });
       if (data) {
-        if (data.account.role === 'mapper' && !import.meta.env.DEV) {
-          setStatus(messageForError('FORBIDDEN_ROLE'));
-          return;
-        }
         setAccount(data.account);
         setToken(data.accessToken);
+        setTab(data.account.role === 'mapper' ? 'capture' : 'settlement');
       } else {
         setStatus(messageForError(error?.error?.code));
       }
@@ -78,64 +133,105 @@ function Console() {
     }
   }
 
-  return (
-    <>
-      <header className="console-header">
-        <div className="console-header__inner">
-          <a href="/" className="console-brand"><Mark /> Doorstep</a>
-          <span className="console-tag">Staff console</span>
-          <a href="/" className="console-home">Back to website</a>
-        </div>
-      </header>
-      <main className={account ? 'workspace' : 'console-login'}>
-        <div className="console-intro">
-          <p className="console-eyebrow">{account ? 'Operations' : 'Staff access'}</p>
-          <h1>Doorstep Console</h1>
-          {account ? (
-            <p className="console-subtitle">Signed in as {account.username} · {account.role}</p>
-          ) : (
-            <p className="console-subtitle">Sign in to review captures, manage the registry, or coordinate simulated dispatch.</p>
-          )}
-        </div>
-        {account ? (
-          <>
-            {connection && <p className="console-connection" data-connected={connection === 'connected'} role="status">
-              Live updates · {connection.replaceAll('-', ' ')}
-            </p>}
-            {(account.role === 'admin' || account.role === 'dispatcher') &&
-              <DispatchQueue origin={origin} token={token} accountId={account.id} revision={dispatchRevision} />}
-            {(account.role === 'reviewer' || account.role === 'admin') &&
-              <>
-                <nav className="console-tabs" aria-label="Reviewer tools">
-                  <button aria-pressed={panel === 'review'} onClick={() => setPanel('review')}>Review captures</button>
-                  <button aria-pressed={panel === 'graph'} onClick={() => setPanel('graph')}>Walking graph</button>
-                  <button aria-pressed={panel === 'feedback'} onClick={() => setPanel('feedback')}>Field feedback</button>
-                  <button aria-pressed={panel === 'registry'} onClick={() => setPanel('registry')}>Registry</button>
-                  {account.role === 'admin' && <button aria-pressed={panel === 'admin'} onClick={() => setPanel('admin')}>Administration</button>}
-                </nav>
-                {panel === 'review' ? <Review origin={origin} token={token} revision={reviewRevision} /> :
-                  panel === 'graph' ? <GraphReview origin={origin} token={token} revision={graphRevision} /> :
-                    panel === 'registry' ? <RegistryReview origin={origin} token={token} revision={reviewRevision} /> :
-                      panel === 'admin' && account.role === 'admin' ? <AdminTools origin={origin} token={token} /> :
-                        <FeedbackReview origin={origin} token={token} revision={feedbackRevision} />}
-              </>}
-          </>
-        ) : (
-          <form className="console-login__form" onSubmit={event => void signIn(event)}>
-            <label>Username<input name="username" autoComplete="username" required /></label>
-            <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+  if (!account) {
+    return (
+      <div className="login-wrap">
+        <div className="login-card">
+          <a href="/" className="brand"><Mark /> Doorstep</a>
+          <h1>Operations sign-in</h1>
+          <p className="muted" style={{ marginBottom: '1.4rem' }}>
+            Settlement registry, dispatch and the verification loop in one place.
+          </p>
+          <form onSubmit={event => void signIn(event)}>
+            <label>Username
+              <input name="username" autoComplete="username" required />
+            </label>
+            <label>Password
+              <input name="password" type="password" autoComplete="current-password" required />
+            </label>
             <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
           </form>
+          {status && <p className="notice bad" role="status" style={{ marginTop: '1rem' }}>{status}</p>}
+          <p className="small muted" style={{ marginTop: '1.2rem', marginBottom: 0 }}>
+            <a href="/report">Report a location problem</a> · <a href="/">Back to website</a>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="app-header">
+        <a href="/" className="brand"><Mark /> Doorstep</a>
+        <span className="brand-tag">Operations</span>
+        <span className="header-spacer" />
+        {account.role !== 'mapper' && (
+          <span className="live" data-on={connection === 'connected'}>
+            {connection === 'connected' ? 'Live' : connection ? connection.replaceAll('-', ' ') : 'Connecting'}
+          </span>
         )}
-        {status && <p className="console-message" role="status">{status}</p>}
-        {!account && <p className="console-login__footer"><a href="/report">Report a location problem</a></p>}
+        <span className="who">Signed in as <b>{account.username}</b> · {account.role}</span>
+        <button className="ghost sm" onClick={() => { setAccount(undefined); setToken(''); }}>Sign out</button>
+      </header>
+
+      {!detailMatch && <nav className="tabs" role="tablist" aria-label="Operations sections">
+        {tabsFor(account.role).map(item => {
+          const count = item.id === 'settlement' ? counts.pending
+            : item.id === 'dispatch' ? counts.open
+            : item.id === 'verification' ? counts.tasks : 0;
+          return (
+            <button key={item.id} role="tab" className="tab" aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}>
+              {item.label}
+              {count > 0 && <span className="count">{count}</span>}
+            </button>
+          );
+        })}
+      </nav>}
+
+      <main className="app-main">
+        {status && <p className="notice bad" role="status" style={{ marginBottom: '1rem' }}>{status}</p>}
+        {detailMatch ? (
+          <StructureDetailPage origin={origin} token={token} structureId={detailMatch[1]}
+            onBack={() => navigate('/console')} onChanged={() => setRevision(v => v + 1)} />
+        ) : <>
+          {tab === 'settlement' && (
+            <SettlementView origin={origin} token={token}
+              onOpenStructure={id => navigate(`/console/structures/${id}`)}
+              onChanged={() => setRevision(v => v + 1)} />
+          )}
+          {tab === 'dispatch' && (
+            <DispatchView origin={origin} token={token} accountId={account.id}
+              revision={revision} onChanged={() => setRevision(v => v + 1)} />
+          )}
+          {tab === 'verification' && (
+            <VerificationView origin={origin} token={token} revision={revision}
+              onOpenStructure={id => navigate(`/console/structures/${id}`)} />
+          )}
+          {tab === 'capture' && (
+            <FieldCaptureView origin={origin} token={token} accountId={account.id}
+              onChanged={() => setRevision(v => v + 1)} />
+          )}
+          {tab === 'walk' && (
+            <WalkRouteView origin={origin} token={token} accountId={account.id} />
+          )}
+          {tab === 'routes' && (
+            <GraphReview origin={origin} token={token} revision={revision} />
+          )}
+        </>}
       </main>
-    </>
+    </div>
   );
 }
 
-const responder = /^\/responder\/([a-f0-9]{64})\/?$/.exec(window.location.pathname);
+const responder = /^\/responder\/([A-Za-z0-9]{6,64})\/?$/.exec(window.location.pathname);
 const locationShare = /^\/location-share\/([a-f0-9]{64})\/?$/.exec(window.location.pathname);
-createRoot(document.getElementById('root')!).render(responder ? <ResponderPage origin={origin} token={responder[1]} /> :
+createRoot(document.getElementById('root')!).render(
+  responder ? <ResponderPage origin={origin} token={responder[1]} /> :
+  /^\/responder\/?$/.test(window.location.pathname) ? <ResponderLanding /> :
   locationShare ? <LocationSharePage origin={origin} token={locationShare[1]} /> :
-  /^\/report\/?$/.test(window.location.pathname) ? <PublicReportPage origin={origin} /> : <Console />);
+  /^\/report\/?$/.test(window.location.pathname) ? <PublicReportPage origin={origin} /> :
+  /^\/request\/?$/.test(window.location.pathname) ? <RequestPage origin={origin} /> :
+  <Console />,
+);

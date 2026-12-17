@@ -13,7 +13,7 @@ from app.models import Account, AccountRole, LiveEvent, LiveTicket
 from app.security import require_role
 
 router = APIRouter(tags=["live"])
-CONSOLE_ROLES = (AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
+CONSOLE_ROLES = (AccountRole.admin, AccountRole.dispatcher)
 require_console = require_role(*CONSOLE_ROLES)
 PAGE_SIZE = 100
 

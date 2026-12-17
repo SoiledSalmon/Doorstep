@@ -10,23 +10,79 @@ type Body = components['schemas']['ResponderOutcomeInput'];
 type Pending = { key: string; body: Body; jpg?: string };
 type Fix = components['schemas']['Fix'];
 
-export async function prepareEvidencePhoto(file: File) {
-  const image = await createImageBitmap(file);
-  const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
-  canvas.width = Math.max(1, Math.round(image.width * scale));
-  canvas.height = Math.max(1, Math.round(image.height * scale));
-  const context = canvas.getContext('2d');
-  if (!context) { image.close(); throw new Error('Photo encoder unavailable'); }
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  image.close();
-  const url = canvas.toDataURL('image/jpeg', 0.75);
-  const jpg = url.slice(url.indexOf(',') + 1);
-  const bytes = Uint8Array.from(atob(jpg), char => char.charCodeAt(0));
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  const sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
-  return { jpg, declaration: { photoId: crypto.randomUUID(), kind: 'evidence' as const,
-    sha256, sizeBytes: bytes.byteLength, capturedAt: new Date().toISOString() } };
+export type PreparedPhoto = {
+  jpg: string;
+  mime: string;
+  declaration: { photoId: string; kind: 'evidence'; sha256: string; sizeBytes: number; capturedAt: string };
+};
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+async function sha256Hex(bytes: Uint8Array) {
+  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
+  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+}
+
+// Phones hand us HEIC and 12 MP files that createImageBitmap refuses; an <img>
+// element decodes far more formats, so try it before giving up.
+async function decodePhoto(file: File) {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    return { source: bitmap as CanvasImageSource, width: bitmap.width, height: bitmap.height,
+      release: () => bitmap.close() };
+  } catch {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.decoding = 'async';
+    image.src = url;
+    try {
+      await image.decode();
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+    return { source: image as CanvasImageSource, width: image.naturalWidth || image.width,
+      height: image.naturalHeight || image.height, release: () => URL.revokeObjectURL(url) };
+  }
+}
+
+export async function prepareEvidencePhoto(file: File): Promise<PreparedPhoto> {
+  const decoded = await decodePhoto(file);
+  try {
+    const scale = Math.min(1, 1280 / Math.max(decoded.width, decoded.height, 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(decoded.width * scale));
+    canvas.height = Math.max(1, Math.round(decoded.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Photo encoder unavailable');
+    context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL('image/jpeg', 0.75);
+    const jpg = url.slice(url.indexOf(',') + 1);
+    const bytes = Uint8Array.from(atob(jpg), character => character.charCodeAt(0));
+    return { jpg, mime: 'image/jpeg', declaration: { photoId: crypto.randomUUID(), kind: 'evidence',
+      sha256: await sha256Hex(bytes), sizeBytes: bytes.byteLength, capturedAt: new Date().toISOString() } };
+  } finally {
+    decoded.release();
+  }
+}
+
+// Last resort: send the camera's own bytes when they are already a format the
+// server accepts, rather than failing the whole capture.
+export async function prepareEvidenceFromFile(file: File): Promise<PreparedPhoto | undefined> {
+  const mime = file.type || '';
+  // The upload endpoint only accepts JPEG and re-encodes it, so the raw-bytes
+  // fallback is limited to camera JPEGs.
+  if (!/^image\/jpe?g$/i.test(mime) || file.size > 8 * 1024 * 1024) return undefined;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return { jpg: bytesToBase64(bytes), mime, declaration: { photoId: crypto.randomUUID(), kind: 'evidence',
+    sha256: await sha256Hex(bytes), sizeBytes: bytes.byteLength, capturedAt: new Date().toISOString() } };
 }
 
 export function ResponderPage({ origin, token }: { origin: string; token: string }) {
@@ -165,12 +221,13 @@ export function ResponderPage({ origin, token }: { origin: string; token: string
     await send(intent);
   }
 
-  return <main>
+  return <main className="public-page">
+    <span className="public-brand">Doorstep · dispatch</span>
     <h1>Doorstep dispatch</h1>
     {view && <>
       <h2>{view.code}{view.unitNumber ? ' · Unit ' + view.unitNumber : ''}</h2>
-      {view.entranceLabel && <p>{view.entranceLabel}</p>}
-      {view.hasEntrancePhoto && <img className="entrance-photo" alt="Mapped entrance"
+      {view.entranceLabel && <p className="muted">{view.entranceLabel}</p>}
+      {view.hasEntrancePhoto && <img className="door-photo" alt="Mapped entrance"
         src={origin + '/api/v1/public/responder/' + encodeURIComponent(token) + '/entrance-photo'} />}
       {view.route ? <RouteSteps route={view.route} /> : <p>{messageForError(view.routeUnavailableReason ?? undefined)}</p>}
       {view.destination && <p>Destination {view.destination.coordinates[1].toFixed(5)}, {view.destination.coordinates[0].toFixed(5)}</p>}
@@ -188,9 +245,9 @@ export function ResponderPage({ origin, token }: { origin: string; token: string
             }}>{position ? 'Update position' : 'Include current position'}</button>
             <label>Note<textarea name="note" maxLength={1000} /></label>
             <label className="checkbox"><input type="checkbox" name="path_problem" /> Problem with the path</label>
-            <div className="actions">
+            <div className="outcome-grid">
               <button disabled={busy || !storageKey} type="submit" value="reached">Reached</button>
-              <button disabled={busy || !storageKey} type="submit" value="couldnt_find">Could not find</button>
+              <button className="ghost" disabled={busy || !storageKey} type="submit" value="couldnt_find">Could not find</button>
             </div>
           </form>}
     </>}

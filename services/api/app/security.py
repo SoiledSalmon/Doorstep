@@ -94,7 +94,10 @@ def require_role(*allowed_roles: AccountRole):
 
 # Convenience dependencies
 require_admin = require_role(AccountRole.admin)
-require_reviewer = require_role(AccountRole.admin, AccountRole.reviewer)
+# The reviewer seat was folded into admin; keep the name as an alias so the
+# registry routes read the same, but only administrators can call them.
+require_reviewer = require_admin
+require_ops = require_role(AccountRole.admin, AccountRole.dispatcher)
 require_dispatcher = require_role(AccountRole.admin, AccountRole.dispatcher)
 require_mapper = require_role(AccountRole.admin, AccountRole.mapper)
-require_staff = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher, AccountRole.mapper)
+require_staff = require_role(AccountRole.admin, AccountRole.dispatcher, AccountRole.mapper)

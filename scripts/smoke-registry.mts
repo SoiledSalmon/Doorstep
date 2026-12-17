@@ -6,14 +6,16 @@ import type { components } from '../packages/shared/src/api-types.ts';
 
 const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18080');
 const key = () => ({ 'Idempotency-Key': randomUUID() });
-const signIn = async (username: string) => {
-  const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });
+const signIn = async (username: string, password = 'changeme') => {
+  const { data } = await api.POST('/auth/login', { body: { username, password } });
   assert.ok(data);
   return { headers: { Authorization: 'Bearer ' + data.accessToken }, session: data };
 };
-const [mapper, peer, reviewer, dispatcher] = await Promise.all(
-  ['mapper-1', 'mapper-2', 'reviewer-1', 'dispatcher-1'].map(signIn),
-);
+const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
+assert.ok(adminPassword, 'Set DOORSTEP_SMOKE_ADMIN_PASSWORD for this smoke.');
+const [mapper, peer, admin, dispatcher] = await Promise.all([
+  signIn('mapper-1'), signIn('mapper-2'), signIn('admin', adminPassword), signIn('dispatcher-1'),
+]);
 const zoneId = mapper.session.account.zoneIds[0];
 assert.ok(zoneId);
 const enrolled = async (headers: typeof mapper.headers) => {
@@ -53,7 +55,7 @@ const get = () => api.GET('/structures/{structureId}', { headers: mapper.headers
 const initial = (await get()).data;
 assert.ok(initial);
 const approval = await api.POST('/review/approvals', {
-  headers: reviewer.headers, params: { header: key() }, body: { items: [{ structureId, version: initial.version }] },
+  headers: admin.headers, params: { header: key() }, body: { items: [{ structureId, version: initial.version }] },
 });
 assert.equal(approval.data?.results[0].status, 'issued', JSON.stringify(approval.data ?? approval.error));
 const code = approval.data?.results[0].code;
@@ -69,23 +71,23 @@ const change = (seq: number, colour: string) => ({
 assert.equal((await push(first, [change(4, 'Blue')])).data?.results[0].status, 'applied');
 assert.equal((await push(second, [change(1, 'Green')])).data?.results[0].status, 'applied');
 assert.equal((await get()).data?.colour, 'Green');
-const reviews = () => api.GET('/review/edits', { headers: reviewer.headers, params: { query: { limit: 200 } } });
+const reviews = () => api.GET('/review/edits', { headers: admin.headers, params: { query: { limit: 200 } } });
 const conflict = (await reviews()).data?.data.find(item => item.structureId === structureId && item.kind === 'field_conflict');
 assert.ok(conflict);
 assert.equal(conflict.proposedValue, 'Blue');
 assert.equal(conflict.currentValue, 'Green');
 const decision = await api.POST('/review/edits/{editReviewId}/decision', {
-  headers: reviewer.headers, params: { path: { editReviewId: conflict.id }, header: key() }, body: { decision: 'apply' },
+  headers: admin.headers, params: { path: { editReviewId: conflict.id }, header: key() }, body: { decision: 'apply' },
 });
 assert.equal(decision.data?.state, 'resolved', JSON.stringify(decision.error));
 assert.equal((await get()).data?.colour, 'Blue');
-const history = await api.GET('/structures/{structureId}/history', { headers: reviewer.headers, params: { path } });
+const history = await api.GET('/structures/{structureId}/history', { headers: admin.headers, params: { path } });
 assert.ok(history.data?.data.some(row => row.outcome === 'lost_conflict' && row.value === 'Blue' && row.capturedAt));
 assert.equal((await push(first, [{ ...base(5), type: 'service_record.verify',
   payload: { serviceRecordId, stillTrue: true } }])).data?.results[0].status, 'applied');
 const services = (headers: typeof mapper.headers) => api.GET('/structures/{structureId}/service-records', { headers, params: { path } });
 assert.equal((await services(dispatcher.headers)).response.status, 403);
-const measurement = (await services(reviewer.headers)).data?.find(row => row.id === serviceRecordId);
+const measurement = (await services(admin.headers)).data?.find(row => row.id === serviceRecordId);
 assert.equal(measurement?.supplyHours, 2.5);
 assert.equal(measurement?.verificationMethod, 'still_true_check');
 assert.ok((await capture(second)).data?.serviceRecords?.some(row => row.id === serviceRecordId));
@@ -109,11 +111,11 @@ assert.equal((await api.POST('/photos/{photoId}/flags', flag)).response.status, 
 assert.equal((await api.POST('/photos/{photoId}/flags', flag)).response.status, 201);
 const removal = { params: { path: photoPath, query: { reason: 'face' as const } } };
 assert.equal((await api.DELETE('/photos/{photoId}', { ...removal, headers: mapper.headers })).response.status, 403);
-assert.equal((await api.DELETE('/photos/{photoId}', { ...removal, headers: reviewer.headers })).response.status, 204);
-assert.equal((await api.DELETE('/photos/{photoId}', { ...removal, headers: reviewer.headers })).response.status, 204);
+assert.equal((await api.DELETE('/photos/{photoId}', { ...removal, headers: admin.headers })).response.status, 204);
+assert.equal((await api.DELETE('/photos/{photoId}', { ...removal, headers: admin.headers })).response.status, 204);
 assert.ok(!(await get()).data?.photoIds.includes(photoId));
 for (const variant of ['thumbnail', 'original'] as const) {
-  const removed = await api.GET('/photos/{photoId}', { headers: reviewer.headers,
+  const removed = await api.GET('/photos/{photoId}', { headers: admin.headers,
     params: { path: photoPath, query: { variant } } });
   assert.equal(removed.response.status, 410);
 }
@@ -128,7 +130,7 @@ const linked = await api.POST('/residents/claims', {
   params: { header: key() }, body: { claimCode: claim.data.claimCode, deviceId: randomUUID() },
 });
 assert.ok(linked.data);
-const request = { headers: reviewer.headers, params: { path, header: key() }, body: { reason: 'demolished' as const } };
+const request = { headers: admin.headers, params: { path, header: key() }, body: { reason: 'demolished' as const } };
 const retired = await api.POST('/structures/{structureId}/retirement', request);
 assert.equal(retired.data?.retiredCode?.code, code, JSON.stringify(retired.error));
 assert.ok(retired.data.unboundBindingIds.includes(linked.data.binding.id));
@@ -143,7 +145,6 @@ assert.ok(after.data?.changes.some(row => row.entityId === structureId && row.ac
 assert.ok(after.data?.changes.some(row => row.entityType === 'retired_code' && row.entityId === code));
 assert.equal((await push(first, [change(7, 'Orange')])).data?.results[0].status, 'sent_for_review');
 assert.ok((await reviews()).data?.data.some(row => row.structureId === structureId && row.kind === 'edit_on_retired'));
-const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
 if (adminPassword) {
   const admin = await api.POST('/auth/login', { body: { username: 'admin', password: adminPassword } });
   assert.ok(admin.data);

@@ -19,7 +19,7 @@ from app.models import (Account, AccountRole, AuditLog, Device, Grievance, Griev
                         ResidentClaimLimit, RetiredCode, Structure, StructureStatus, Task, TaskPriority, TaskStatus, Unit)
 from app.photos import store_declared_jpeg
 from app.residents import Fix, authenticated_reporter
-from app.security import require_reviewer
+from app.security import require_reviewer, require_ops
 from app.task_records import evidence_event, log_tasks
 from app.walk_graph import meters
 from app.zone_scope import assigned_zones
@@ -27,7 +27,7 @@ from app.zone_scope import assigned_zones
 router = APIRouter(tags=["grievances"])
 Category = Literal["wrong_location", "structure_changed", "demolished", "entrance_wrong", "service_issue", "removal_request", "other"]
 THRESHOLD = 0.7
-READ_ROLES = (AccountRole.admin, AccountRole.reviewer)
+READ_ROLES = (AccountRole.admin,)
 UNDECIDED = (GrievanceStatus.received, GrievanceStatus.corroborating)
 
 
@@ -276,7 +276,7 @@ async def submit(body: Report, intent: Intent, authorization: str = Header(""),
 
 @router.get("/grievances")
 async def list_reports(status: str | None = None, structureId: UUID | None = None, cursor: UUID | None = None,
-                       limit: int = 30, actor: Account = Depends(require_reviewer),
+                       limit: int = 30, actor: Account = Depends(require_ops),
                        db: AsyncSession = Depends(get_registry_db)):
     query = select(Grievance)
     if structureId:

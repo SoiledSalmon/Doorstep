@@ -74,7 +74,7 @@ export function LocationSharePage({ origin, token }: { origin: string; token: st
     }
   }
 
-  return <main>
+  return <main className="public-page">
     <h1>Share location</h1>
     {sent ? <p role="status">Location sent.</p> : active && <>
       <button disabled={busy || Boolean(pending)} onClick={() => void useLocation()}>Send my location</button>

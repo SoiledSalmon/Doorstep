@@ -4,12 +4,16 @@ import { createDoorstepClient } from '../packages/shared/src/api.ts';
 import type { components } from '../packages/shared/src/api-types.ts';
 
 const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18000');
-const login = async (username: string) => {
-  const { data } = await api.POST('/auth/login', { body: { username, password: 'changeme' } });
+const login = async (username: string, password = 'changeme') => {
+  const { data } = await api.POST('/auth/login', { body: { username, password } });
   assert.ok(data);
   return { Authorization: 'Bearer ' + data.accessToken };
 };
-const [mapper, dispatcher, reviewer] = await Promise.all([login('mapper-1'), login('dispatcher-1'), login('reviewer-1')]);
+const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
+assert.ok(adminPassword, 'Set DOORSTEP_SMOKE_ADMIN_PASSWORD for this smoke.');
+const [mapper, dispatcher, admin] = await Promise.all([
+  login('mapper-1'), login('dispatcher-1'), login('admin', adminPassword),
+]);
 const zoneId = (await api.GET('/zones', { headers: mapper })).data?.[0]?.id;
 assert.ok(zoneId);
 const staffDevice = randomUUID();
@@ -83,7 +87,7 @@ assert.equal((await api.POST('/sos', { ...first, body: { ...data, pressedAt: new
 const feed = (await events(dispatcher, cursor)).data?.events.filter(event => event.data.incidentId === incidentId);
 assert.equal(feed?.length, 1);
 assert.deepEqual(feed[0].data, { incidentId, status: 'new' });
-assert.equal((await events(reviewer, cursor)).data?.events.some(event => event.data.incidentId === incidentId), false);
+assert.equal((await api.GET('/events', { headers: mapper, params: { query: { after: cursor } } })).response.status, 403);
 const inbox = await api.GET('/incidents', {
   headers: dispatcher, params: { query: { status: ['new'], unacknowledged: true, limit: 1 } },
 });

@@ -19,8 +19,8 @@ from app.zone_scope import assigned_zones
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 Intent = Annotated[UUID, Header(alias="Idempotency-Key")]
-task_reader = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.mapper)
-task_contributor = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
+task_reader = require_role(AccountRole.admin, AccountRole.mapper, AccountRole.dispatcher)
+task_contributor = require_role(AccountRole.admin, AccountRole.dispatcher)
 OPEN = (TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress)
 TASK_ZONE = func.coalesce(Task.zone_id, Structure.zone_id)
 
