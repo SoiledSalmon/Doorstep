@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { createDoorstepClient } from '@doorstep/shared/api';
 import type { components } from '@doorstep/shared/api-types';
 import { MapCanvas } from './MapCanvas';
-import { send } from '../lib/rest';
 import { prepareEvidencePhoto, prepareEvidenceFromFile, type PreparedPhoto } from '../ResponderPage';
+import { enqueue, newIdempotencyKey } from '../lib/outbox';
+import { ensureDevice, newCapturePayload } from '../lib/fieldSync';
+import { useOutbox } from '../lib/useOutbox';
 
 type Zone = components['schemas']['Zone'];
 type Structure = components['schemas']['Structure'];
@@ -11,25 +13,13 @@ type Structure = components['schemas']['Structure'];
 const MATERIALS = ['brick', 'concrete', 'tin_sheet', 'wood', 'mixed', 'mud'];
 const COLOURS = ['red', 'blue', 'green', 'white', 'grey', 'cream', 'orange', 'brown'];
 
-type OpResult = { clientOpId: string; seq: number; status: string; error?: { code?: string } };
-
-function stored(key: string): string | null {
-  try { return localStorage.getItem(key); } catch { return null; }
-}
-function store(key: string, value: string) {
-  try { localStorage.setItem(key, value); } catch { /* private mode: sequence resets, server defers */ }
-}
-
 export function FieldCaptureView({ origin, token, accountId, onChanged }: {
   origin: string; token: string; accountId: string; onChanged: () => void;
 }) {
   const api = useMemo(() => createDoorstepClient(origin), [origin]);
   const headers = { Authorization: 'Bearer ' + token };
-  const deviceKey = `doorstep.device.${accountId}`;
-  const seqKey = `doorstep.seq.${accountId}`;
 
-  const [deviceId, setDeviceId] = useState<string>(() => stored(deviceKey) ?? '');
-  const [nextSeq, setNextSeq] = useState<number>(() => Number(stored(seqKey) ?? 0) + 1);
+  const [deviceId, setDeviceId] = useState<string>('');
   const [zones, setZones] = useState<Zone[]>([]);
   const [zoneId, setZoneId] = useState('');
   const [structures, setStructures] = useState<Structure[]>([]);
@@ -37,7 +27,6 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
   const [form, setForm] = useState({ landmarkName: '', material: 'brick', floors: '1', colour: 'red', units: '1' });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [results, setResults] = useState<OpResult[]>([]);
   const [reload, setReload] = useState(0);
   const [prepared, setPrepared] = useState<PreparedPhoto>();
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -45,28 +34,17 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
   const [accuracy, setAccuracy] = useState<number>();
   const [manual, setManual] = useState({ lat: '', lon: '' });
 
-  // Enrol a device once per account, then read the server's last applied sequence.
+  const { waiting, sending, flushNow } = useOutbox(origin, token, accountId, () => {
+    setReload(value => value + 1);
+    onChanged();
+  });
+
+  // Enrol a device once per account so the browser can act as a field device.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      let id = stored(deviceKey);
-      if (!id) {
-        const created = await send<{ id: string }>(origin, token, 'POST', '/devices',
-          { deviceId: crypto.randomUUID(), label: 'Web field capture' });
-        if (created.ok && created.data?.id) { id = created.data.id; store(deviceKey, id); }
-      }
-      if (cancelled || !id) return;
-      setDeviceId(id);
-      const status = await send<{ lastAppliedSeq: number }>(origin, token, 'POST', '/sync/status',
-        { pendingOps: 0, pendingPhotos: 0, pendingConsents: 0, reportedAt: new Date().toISOString() },
-        { 'X-Device-Id': id });
-      if (cancelled) return;
-      if (status.ok && typeof status.data?.lastAppliedSeq === 'number') {
-        const next = status.data.lastAppliedSeq + 1;
-        setNextSeq(next);
-        store(seqKey, String(next - 1));
-      }
-    })().catch(() => { if (!cancelled) setMessage('Could not enrol this browser as a field device.'); });
+    ensureDevice(origin, token, accountId)
+      .then(id => { if (!cancelled) setDeviceId(id); })
+      .catch(() => { if (!cancelled) setMessage('Could not enrol this browser as a field device.'); });
     return () => { cancelled = true; };
   }, [origin, token, accountId]);
 
@@ -165,110 +143,35 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
     }
   }
 
-  async function uploadPhoto(structureId: string): Promise<boolean> {
-    if (!prepared || !deviceId) return true;
-    const attach = await send<{ id: string }>(origin, token, 'POST', '/photos/attach', {
-      id: prepared.declaration.photoId,
-      structureId,
-      sha256: prepared.declaration.sha256,
-      sizeBytes: prepared.declaration.sizeBytes,
-      contentType: prepared.mime,
-    }, { 'X-Device-Id': deviceId });
-    if (!attach.ok || !attach.data?.id) return false;
-
-    const bytes = Uint8Array.from(atob(prepared.jpg), character => character.charCodeAt(0));
-    const body = new FormData();
-    body.append('file', new Blob([bytes], { type: prepared.mime }), 'capture.' + (prepared.mime.split('/')[1] || 'jpg'));
-    const response = await fetch(origin.replace(/\/+$/, '') + `/api/v1/photos/${attach.data.id}/upload`, {
-      method: 'PUT',
-      headers: {
-        Authorization: 'Bearer ' + token,
-        'X-Device-Id': deviceId,
-        'Idempotency-Key': crypto.randomUUID(),
-      },
-      body,
-    });
-    return response.ok;
-  }
-
   async function submit() {
     if (!pin) { setMessage('Tap the map to place the building first.'); return; }
-    if (!deviceId) { setMessage('This browser is not enrolled yet. Reload and try again.'); return; }
     if (!form.landmarkName.trim()) { setMessage('Give the building a name.'); return; }
 
-    const units = Math.max(1, Math.min(20, Number(form.units) || 1));
-    const floors = Math.max(0, Math.min(200, Number(form.floors) || 0));
-    const structureId = crypto.randomUUID();
-    const entranceId = crypto.randomUUID();
-    const halfLon = 0.00008;
-    const halfLat = 0.00007;
-    const capturedAt = new Date().toISOString();
+    const payload = newCapturePayload({
+      zoneId,
+      pin,
+      name: form.landmarkName.trim(),
+      material: form.material,
+      colour: form.colour,
+      floors: Math.max(0, Math.min(200, Number(form.floors) || 0)),
+      units: Math.max(1, Math.min(20, Number(form.units) || 1)),
+      photo: prepared,
+    });
 
-    const operations = [
-      {
-        clientOpId: crypto.randomUUID(), seq: nextSeq, opType: 'structure.create', capturedAt,
-        payload: {
-          id: structureId, zoneId,
-          footprint: { type: 'Polygon', coordinates: [[
-            [pin.lon - halfLon, pin.lat - halfLat], [pin.lon + halfLon, pin.lat - halfLat],
-            [pin.lon + halfLon, pin.lat + halfLat], [pin.lon - halfLon, pin.lat + halfLat],
-            [pin.lon - halfLon, pin.lat - halfLat],
-          ]] },
-          centroid: { type: 'Point', coordinates: [pin.lon, pin.lat] },
-          material: form.material, colour: form.colour, floors,
-          landmarkName: form.landmarkName.trim(),
-        },
-      },
-      {
-        clientOpId: crypto.randomUUID(), seq: nextSeq + 1, opType: 'entrance.create', capturedAt,
-        payload: {
-          id: entranceId, structureId, label: 'Main entrance', isPrimary: true,
-          location: { type: 'Point', coordinates: [pin.lon, pin.lat - halfLat] },
-        },
-      },
-      ...Array.from({ length: units }, (_, index) => ({
-        clientOpId: crypto.randomUUID(), seq: nextSeq + 2 + index, opType: 'unit.create', capturedAt,
-        payload: {
-          id: crypto.randomUUID(), structureId, number: index + 1,
-          label: `Unit ${index + 1}`, entranceId: index === 0 ? entranceId : undefined,
-        },
-      })),
-    ];
-
-    setBusy(true); setMessage(''); setResults([]);
+    setBusy(true);
+    setMessage('');
     try {
-      const response = await send<{ results: OpResult[] }>(origin, token, 'POST', '/sync/push',
-        { operations }, { 'X-Device-Id': deviceId });
-      if (!response.ok) {
-        setMessage(response.errorCode === 'ZONE_NOT_ASSIGNED'
-          ? 'This account is not assigned to that zone.'
-          : 'The capture was refused. Check the details and try again.');
-        return;
-      }
-      const rows = response.data?.results ?? [];
-      setResults(rows);
-      const applied = rows.filter(row => row.status === 'applied' || row.status === 'duplicate').length;
-      const deferred = rows.some(row => row.status === 'deferred');
-      setNextSeq(nextSeq + operations.length);
-      store(seqKey, String(nextSeq + operations.length - 1));
-
-      if (deferred) {
-        setMessage('Some operations were deferred. Reload to resynchronise the sequence.');
-      } else if (applied === operations.length) {
-        const photoOk = await uploadPhoto(structureId);
-        setMessage(photoOk
-          ? `Captured ${form.landmarkName.trim()} — it is waiting for approval.`
-          : `Captured ${form.landmarkName.trim()}, but the photo did not upload. It is still waiting for approval.`);
-        setPin(undefined);
-        setPrepared(undefined);
-        setForm(current => ({ ...current, landmarkName: '' }));
-        setReload(value => value + 1);
-        onChanged();
-      } else {
-        setMessage('Part of the capture was rejected. See the operation results below.');
-      }
-    } catch {
-      setMessage('The server could not be reached.');
+      // The capture reaches this phone's storage before anything touches the network.
+      await enqueue({ kind: 'capture', payload, idempotencyKey: newIdempotencyKey() });
+      const result = await flushNow();
+      const sent = result.sent > 0;
+      setMessage(sent
+        ? `Captured ${payload.name} — it is waiting for approval.`
+        : 'Saved on this phone. It will send as soon as the signal returns.');
+      setPin(undefined);
+      setPrepared(undefined);
+      setForm(current => ({ ...current, landmarkName: '' }));
+      if (sent) { setReload(value => value + 1); onChanged(); }
     } finally {
       setBusy(false);
     }
@@ -287,9 +190,14 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
               It arrives as <strong>awaiting approval</strong> for the dispatcher.
             </p>
           </div>
-          <span className={`badge ${deviceId ? 'confirmed' : 'pending'}`}>
-            {deviceId ? 'Ready to capture' : 'Setting up…'}
+          <span className={`badge ${waiting > 0 ? 'pending' : 'confirmed'}`}>
+            {waiting > 0 ? `${waiting} waiting to send` : deviceId ? 'Ready to capture' : 'Setting up…'}
           </span>
+          {waiting > 0 && (
+            <button type="button" className="ghost sm" disabled={sending} onClick={() => void flushNow()}>
+              {sending ? 'Sending…' : 'Send now'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -379,18 +287,6 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
               </div>
             </form>
             {message && <p className="notice" role="status" style={{ marginTop: '.8rem' }}>{message}</p>}
-            {results.some(row => row.status !== 'applied' && row.status !== 'duplicate') && (
-              <ul className="list" style={{ marginTop: '.8rem' }}>
-                {results.filter(row => row.status !== 'applied' && row.status !== 'duplicate').map(row => (
-                  <li key={row.clientOpId}>
-                    <div className="unit-row">
-                      <span className="small">Could not save</span>
-                      <span className="badge retired">{row.error?.code ?? row.status}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
 
           <div className="card tight">
