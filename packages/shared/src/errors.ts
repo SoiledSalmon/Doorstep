@@ -53,7 +53,7 @@ const messages = {
   OUTSIDE_NETWORK: "Verify the entrance or access point on the map.",
   NO_ROUTE: "No walkable route was found. Verify the access point and entrance.",
   ORIGIN_INVALID: "Select an access point for this zone.",
-  INCIDENT_LOCKED: "Wait for the dispatcher who holds this incident.",
+  INCIDENT_LOCKED: "Another dispatcher is working on this request. It frees up on its own if they stop.",
   INCIDENT_CLOSED: "Refresh to see the final incident status.",
   INCIDENT_NOT_LOCATED: "Set the incident location before continuing.",
   LINK_INVALID: "Ask dispatch for a working link.",

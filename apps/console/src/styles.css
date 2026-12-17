@@ -251,6 +251,11 @@ form { display: grid; gap: .8rem; }
 .queue-row { display: flex; gap: .45rem; align-items: stretch; padding: 0; border: 0; background: transparent; }
 .queue-row > .incident { flex: 1 1 auto; min-width: 0; }
 .queue-row > .queue-delete { align-self: center; }
+.steps { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; margin: .7rem 0 1rem; }
+.steps li { display: inline-flex; align-items: center; gap: .35rem; padding: .28rem .6rem; border: 1px solid var(--line); border-radius: 999px; font-size: .76rem; color: var(--slate); }
+.steps li.done { border-color: var(--ok); color: var(--ink); }
+.steps .step-number { font: .7rem/1 var(--mono); opacity: .65; }
+.steps li.done .step-number { opacity: 1; color: var(--ok); }
 .incident .top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .incident .time { font: .78rem/1 var(--mono); color: var(--slate); }
 

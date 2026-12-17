@@ -8,7 +8,6 @@ import { send } from './lib/rest';
 
 type Incident = components['schemas']['Incident'];
 type ErrorCode = components['schemas']['ErrorCode'];
-type OccupantContext = components['schemas']['OccupantContext'];
 
 // The timeline stores event types; people read sentences.
 const EVENT_LABEL: Record<string, string> = {
@@ -43,7 +42,6 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
   const [searchTerm, setSearchTerm] = useState('');
   const [shareMatch, setShareMatch] = useState<string>();
   const [label, setLabel] = useState('');
-  const [occupants, setOccupants] = useState<OccupantContext>();
   const own = incident?.lock?.holder.id === accountId;
   const ended = incident?.status === 'closed' || incident?.status === 'cancelled';
   const latestShare = incident?.locationShares.find(share => share.positions?.length);
@@ -60,7 +58,6 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
       }).catch(() => {
         if (!controller.signal.aborted) setStatus('Could not load the incident.');
       });
-    setOccupants(undefined);
     return () => controller.abort();
   }, [origin, token, incidentId, revision, reload]);
 
@@ -72,6 +69,15 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     setBusy(true);
     setStatus('');
     try {
+      if (!own && !ended) {
+        const claim = await api.POST('/incidents/{incidentId}/lock', {
+          headers, params: params(), body: { takeover: false },
+        });
+        if (claim.error?.error.code === 'INCIDENT_LOCKED') {
+          setStatus(messageForError(claim.error.error.code));
+          return;
+        }
+      }
       const error = await work();
       if (error) setStatus(messageForError(error));
       if (changes) {
@@ -160,37 +166,34 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
   }
 
   if (!incident) return <p role="status">{status || 'Loading incidentâ€¦'}</p>;
+  const steps = [
+    { label: 'Locate', done: Boolean(incident.location) },
+    { label: 'Route', done: Boolean(incident.routes[0]) },
+    { label: 'Send a team', done: incident.assignments.length > 0 },
+    { label: 'Outcome', done: Boolean(incident.outcome) },
+  ];
   return <section aria-label="Incident details">
     <h3>{incident.code ?? (incident.source === 'sos' ? 'Resident SOS' : 'Dispatch call')}</h3>
     {incident.unitNumber && <p>Unit {incident.unitNumber}</p>}
     {incident.flags.includes('far_from_registered_location') && <p>Caller may be away from the registered unit.</p>}
     {incident.flags.includes('registered_location_retired') && <p>The registered location has been retired.</p>}
-    <p>{incident.status.replaceAll('_', ' ')} Â· {own ? 'You hold the lock' : incident.lock ? 'Locked by another dispatcher' : 'Unclaimed'}</p>
-    {!own && !ended && <p className="notice small" style={{ marginTop: '.5rem' }}>
-      {incident.lock
-        ? 'Another dispatcher is working on this one. Take over only if they have stopped.'
-        : 'Claim this request to locate it, route it, and send a team.'}
-    </p>}
-    {!ended && <div className="actions">
-      {incident.source === 'sos' && !incident.acknowledged && <button disabled={busy} onClick={() => void run(async () =>
+    <p>{incident.status.replaceAll('_', ' ')}</p>
+    <ol className="steps" aria-label="Progress">
+      {steps.map((step, index) => <li key={step.label} className={step.done ? 'done' : ''}>
+        <span className="step-number">{index + 1}</span>{step.label}
+      </li>)}
+    </ol>
+    {!ended && incident.source === 'sos' && !incident.acknowledged && <div className="actions">
+      <button disabled={busy} onClick={() => void run(async () =>
         (await api.POST('/incidents/{incidentId}/acknowledgement', { headers, params: params() })).error?.error.code
-      )}>Acknowledge</button>}
-      <button disabled={busy || own} onClick={() => {
-        if (incident.lock && !window.confirm('Take over this incident from the other dispatcher?')) return;
-        void run(async () => (await api.POST('/incidents/{incidentId}/lock', {
-          headers, params: params(), body: { takeover: Boolean(incident.lock) },
-        })).error?.error.code);
-      }}>{incident.lock && !own ? 'Take over' : 'Claim incident'}</button>
-      {own && <button disabled={busy} onClick={() => void run(async () => (await api.DELETE('/incidents/{incidentId}/lock', {
-        headers, params: { path },
-      })).error?.error.code)}>Release lock</button>}
+      )}>Acknowledge</button>
     </div>}
-    {own && !ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <form onSubmit={event => void locate(event)}>
+    {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <form onSubmit={event => void locate(event)}>
       <label>Building code and optional unit<input name="code" required maxLength={40} placeholder="RV-2GK9-9 / 2" /></label>
       <button disabled={busy}>Locate by code</button>
     </form>}
     {typeof incident.sosDistanceFromUnitM === 'number' && <p>Device position is {Math.round(incident.sosDistanceFromUnitM)} m from the registered unit.</p>}
-    {own && !ended && !incident.outcome && !received?.position && <button disabled={busy} onClick={() => void run(async () => {
+    {!ended && !incident.outcome && !received?.position && <button disabled={busy} onClick={() => void run(async () => {
       const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
       if (result.data?.url) setShareLink(result.data.url);
       return result.error?.error.code;
@@ -201,7 +204,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     {received?.landmarkText && <p>Caller landmark · {received.landmarkText}</p>}
     {received?.position && <p>Caller position · {received.position.lat.toFixed(5)}, {received.position.lon.toFixed(5)}
       {received.resubmission ? ' · Updated' : ''}</p>}
-    {own && !ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <>
+    {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <>
       <form onSubmit={event => { event.preventDefault(); void run(() => findStructures(), false); }}>
         <label>Landmark or colour<input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} maxLength={120} /></label>
         <div className="actions">
@@ -217,21 +220,9 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
           {item.distanceM !== undefined ? ' · ' + Math.round(item.distanceM) + ' m' : ''}</button>
       </li>)}</ul>}
     </>}
-    {own && !ended && incident.location && <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>}
+    {!ended && incident.location && <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>}
     {incident.routes[0] && <RouteSteps route={incident.routes[0]} />}
-    {!ended && incident.location?.unitId && <button disabled={busy} onClick={() => void run(async () => {
-      const result = await api.GET('/incidents/{incidentId}/occupant-context', { headers, params: { path } });
-      if (result.data) setOccupants(result.data);
-      return result.error?.error.code;
-    }, false)}>Show occupant contact</button>}
-    {occupants && <div className="small">
-      <p className="muted">Shown only because this household agreed to share it.</p>
-      {occupants.occupants.length ? <ul>{occupants.occupants.map((item, index) => <li key={index}>
-        {[item.name, item.phone, item.notes].filter(Boolean).join(' Â· ')}
-      </li>)}</ul> : <p>{occupants.status === 'vault_unavailable' ? 'Identity service unavailable.' :
-        occupants.status === 'not_located' ? 'Locate a unit to check consent.' : 'This household has not agreed to share contact details.'}</p>}
-    </div>}
-    {!ended && !['reached', 'failed'].includes(incident.status) && (own || !incident.lock) && <form onSubmit={event => {
+    {!ended && !['reached', 'failed'].includes(incident.status) && <form onSubmit={event => {
       event.preventDefault();
       void run(() => assign());
     }}>
@@ -251,7 +242,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
       {item.responderLabel} Â· {item.status}{item.outcome ? ' Â· ' + item.outcome.replaceAll('_', ' ') : ''}
       {item.outcomePressedAt && <div>Reported at {new Date(item.outcomePressedAt).toLocaleString()}</div>}
       {item.outcomeNote && <div>{item.outcomeNote}</div>}
-      {own && !ended && <div className="actions">
+      {!ended && <div className="actions">
         {item.status === 'active' && <button disabled={busy} onClick={() => void run(async () => {
           const result = await api.POST('/assignments/{assignmentId}/revocation', {
             headers, params: { path: { assignmentId: item.id }, header: params().header },
@@ -271,8 +262,9 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
         }}>Reissue responder link</button>}
       </div>}
     </li>)}</ul>}
-    {own && !ended && <div className="actions">
-      {(['reached', 'failed'] as const).filter(() => !incident.outcome).map(outcome => <button key={outcome} disabled={busy}
+    {!ended && !incident.outcome && <p className="small muted">If the responder cannot report:</p>}
+    {!ended && <div className="actions">
+      {!incident.outcome && (['reached', 'failed'] as const).map(outcome => <button key={outcome} disabled={busy}
         onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/outcome', {
           headers, params: params(), body: { outcome },
         })).error?.error.code)}>Mark {outcome}</button>)}

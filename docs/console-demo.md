@@ -48,8 +48,8 @@ browser, so the Android app is optional.
 ### Dispatch
 - The queue splits into **Requests from residents** and **Dispatch calls**. Every row shows its job
   code.
-- Working panel: claim the request, locate the building by code, compute the walking route, assign a
-  response team.
+- Working panel: locate the building by code, compute the walking route, assign a response team.
+  There is no claim step; the first action takes the request, and it frees itself if you stop.
 - The responder link it produces is `/responder/<code>` — short enough to read down a phone line.
 
 ### Verification
