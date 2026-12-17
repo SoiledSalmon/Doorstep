@@ -1,62 +1,82 @@
 # Operations console — demo runbook
 
-Everything below runs against the local stack. Open **http://127.0.0.1:18080/console**.
+Everything below runs against the local stack. Open **http://127.0.0.1:18080/console**,
+or over Tailscale at **https://my-laptop.tail162535.ts.net/console** — the https address is the one
+to use on a phone, because the browser only gives a page its location and camera on a secure origin.
 
 ## Sign in
 
-| Role | Accounts | Password | Console tabs |
+| Role | Accounts | Password | Tabs |
 | --- | --- | --- | --- |
-| Admin | `admin` | `SEED_ADMIN_PASSWORD` from `.env` | Settlement, Dispatch, Verification, Field capture |
+| Admin | `admin` | `SEED_ADMIN_PASSWORD` from `.env` | Settlement, Dispatch, Verification, Capture, Record a walk, Build routes |
 | Dispatcher | `dispatcher-1`, `dispatcher-2` | `changeme` | Settlement, Dispatch, Verification |
-| Mapper | `mapper-1`, `mapper-2` | `changeme` | Field capture only |
+| Mapper | `mapper-1`, `mapper-2` | `changeme` | Capture, Record a walk |
 
-The reviewer seat no longer exists; its powers are held by `admin`. Every role works in the browser, so the Android app is optional.
+The reviewer seat no longer exists; its powers are held by `admin`. Every role works in the
+browser, so the Android app is optional.
 
-## What the console shows
+## The four people in the story
 
-Four tabs for an administrator, one loop.
+| Who | Opens | Needs an account |
+| --- | --- | --- |
+| Mapper | `/console` | yes |
+| Dispatcher | `/console` | yes |
+| Resident | `/request` | no |
+| Responder | `/responder/<code>` | no — the link is the credential |
 
-### Field capture (mapper)
-- Tap the map to place a building; name it, set material, colour, floors and unit count.
-- **Photo of the door** opens the phone camera. The photo is stored with the building and becomes
-  the door photo that responders see.
-- *Send capture* pushes it to the registry as **awaiting approval**.
+## What each screen is for
 
-### 1. Settlement
-- Map of the selected area: buildings drawn from their real footprints.
-- **Green** = on the map (residents and responders can use it).
-- **Amber** = awaiting approval (a mapper captured it; nobody has signed it off).
-- **Sand** = suggestion (imported from imagery, not yet visited).
-- Orange diamonds = gates and drop-off points.
-- Thin lines = recorded walking paths (only where a graph is published).
-- Click a building to see its units, then **Approve & add to map** (issues a code) or **Retire building**.
-- Use the zone chips to switch between **Pilot campus zone (RV)** and **North settlement cluster (NS)**.
-  The published walking network lives in the **North** cluster.
+### Capture (mapper)
+- Tap the map, or press **Use my location**, to place a building. Coordinates can be typed behind
+  *Type coordinates instead* if the phone will not give a fix.
+- Name it, set material, colour, floors and unit count.
+- **Photo of the door** opens the camera; that photo is what the responder sees later.
+- **Send capture** stores it on the phone first and sends it when there is signal. The badge shows
+  *N waiting to send* with a **Send now** button while anything is queued.
 
-### 2. Dispatch
-- Left: live request queue. Red left edge = resident SOS.
-- Right: the working panel — claim the request, locate the building by code or search,
-  compute the walking route, assign a response team, then record **Reached** or **Could not reach**.
-- **New call** creates a fresh request for a live demo.
+### Record a walk (mapper)
+- Press **Start walking**, walk the path end to end with the page open, then **Stop and save**.
+- The walk is queued on the phone like a capture, and sends itself when the connection returns.
 
-### 3. Verification loop
-- The five steps of the loop with live counts at each stage.
-- **Walking network**: the published graph drawn as nodes, paths and gates.
-- **Needs remapping**: tasks raised when a response team could not find a door,
-  plus resident reports waiting for a decision.
+### Settlement
+- Buildings drawn from their real footprints. **Green** on the map, **amber** awaiting approval,
+  **sand** an imported suggestion, orange diamonds for gates and drop-offs, thin lines for recorded
+  paths.
+- Click a building for its units and the **Approve & add to map** / **Retire building** actions.
+- Pan by dragging, zoom with the wheel or the + / − controls, **Reset view** to fit.
+
+### Dispatch
+- The queue splits into **Requests from residents** and **Dispatch calls**. Every row shows its job
+  code.
+- Working panel: claim the request, locate the building by code, compute the walking route, assign a
+  response team.
+- The responder link it produces is `/responder/<code>` — short enough to read down a phone line.
+
+### Verification
+- The loop with live counts, the walking network, and the tasks raised when a responder reports
+  *Could not find*.
+
+### Build routes (admin)
+- Build a version from the walks, inspect it, publish it. Responders get directions from the
+  published version.
 
 ## Three-minute script
 
-1. **Field capture** (sign in as `mapper-1`) → tap the map to place a building, name it,
-   set units, **take a photo of the door**, press *Send capture*. It appears amber, awaiting approval.
-2. **Settlement** (sign in as `dispatcher-1`) → click the amber building, press
-   *Approve & add to map*, watch it turn green and receive a code.
-3. Switch to the **North settlement cluster** to show the published walking network.
-4. **Dispatch** → press *New call*. Claim it, type a code (e.g. `NS-R0WH-?`) or search a
-   landmark, compute the route, assign a team.
-5. Open the responder link on a phone, press **Could not find**.
-6. **Verification loop** → the task appears under *Needs remapping*; open it, correct the
-   coordinates, save. The loop is closed.
+1. **Resident** (no login) — open `/request` on a phone, fill in a name, phone and what is
+   happening, press **Attach my location**, send. Note the reference, e.g. `X26MVV`.
+2. **Dispatcher** — the request is at the top of the queue under *Requests from residents* with that
+   same code. Claim it, locate the building by code, compute the route, assign **Team A**.
+3. **Responder** — open the link on a second phone: job code, building, door photo, *73 m · about
+   1 min walk*, the path drawn, and the steps. Press **Could not find** to close the loop.
+4. **Verification** — the task appears under *Needs remapping*.
+5. **Mapper** — capture the corrected building or walk the path again; it queues offline and sends
+   itself.
+
+## Install it on a phone
+
+Open the https address in the phone browser and choose *Add to home screen*. It opens full-screen
+with no address bar, keeps working when the signal drops, and updates on the next reload. There is
+no APK to build.
 
 ## Commands
 
@@ -68,8 +88,16 @@ docker compose -p doorstep-check up -d
 docker compose -p doorstep-check down
 
 # rebuild the console after a code change
-cd apps/console && npm run build && cd ../..
+cd apps/console && npm run build && cd ../../
 docker compose -p doorstep-check restart console
+
+# lay down demo footpaths and publish a graph for the pilot campus
+python3 scripts/demo-traces.py --doors --build
+
+# check every confirmed door routes, and that a replayed capture stays single
+python3 scripts/route-coverage-check.py
+python3 scripts/outbox-replay-check.py
+python3 scripts/job-code-check.py
 
 # restore the seeded fixtures (wipes field capture)
 docker compose -p doorstep-check down -v
@@ -77,12 +105,13 @@ docker compose -p doorstep-check up -d
 docker compose -p doorstep-check exec -T api python -m app.seed_loader
 ```
 
-The console is published on all host interfaces, so a phone can use it over Tailscale
-(`http://100.74.248.82:18080/console`) or the LAN address. HTML is served `no-cache` and hashed
-assets are cached for a year, so a phone always picks up a new build.
+The console is published on all host interfaces, so a phone can use it over Tailscale or the LAN
+address. HTML is served `no-cache` and hashed assets for a year, so a phone always picks up a new
+build. `/sw.js` is served uncached and must never fall through to `index.html`.
 
 ## Seeded data
 
-- 2 zones, 19 buildings (8 confirmed, 5 awaiting approval, 3 suggestions, 2 retired), 11 entrances, 22 units.
-- A published walking graph in the North cluster: 8 nodes, 7 paths, 3 reachable doors.
-- 6 resident devices, 4 linked households, 9 service records.
+- 2 zones, 19 buildings, 11 entrances, 22 units.
+- Demo footpaths in the pilot campus, submitted through `/sync/push` by a seeder device, and a
+  published graph of 94 edges. All five campus doors route.
+- A live resident request (`X26MVV`) with a route and an assigned team, ready to show.
