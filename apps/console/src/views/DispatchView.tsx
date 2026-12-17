@@ -3,6 +3,7 @@ import { createDoorstepClient } from '@doorstep/shared/api';
 import { messageForError } from '@doorstep/shared/errors';
 import type { components } from '@doorstep/shared/api-types';
 import { DispatchDetail } from '../DispatchDetail';
+import { send } from '../lib/rest';
 
 type Incident = components['schemas']['IncidentSummary'];
 
@@ -36,6 +37,7 @@ export function DispatchView({ origin, token, accountId, revision, onChanged }: 
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const [removing, setRemoving] = useState<string>();
   const current = useRef<AbortController>(null);
 
   async function load(after?: string) {
@@ -80,12 +82,30 @@ export function DispatchView({ origin, token, accountId, revision, onChanged }: 
     }
   }
 
+  async function remove(row: Row) {
+    const label = row.publicCode ? `job ${row.publicCode}` : 'this request';
+    if (!window.confirm(`Delete ${label}? It leaves the queue and its responder link stops working.`)) return;
+    setRemoving(row.id);
+    setMessage('');
+    try {
+      const result = await send(origin, token, 'DELETE', `/incidents/${row.id}`);
+      if (!result.ok) { setMessage(messageForError(result.errorCode as never) ?? 'Could not delete that request.'); return; }
+      setRows(previous => previous.filter(item => item.id !== row.id));
+      setSelected(current => current === row.id ? undefined : current);
+      onChanged();
+    } catch {
+      setMessage('The request could not be deleted. Refresh the queue and try again.');
+    } finally {
+      setRemoving(undefined);
+    }
+  }
+
   const active = rows.filter(row => !['closed', 'cancelled'].includes(row.status));
   const requests = rows.filter(row => row.source === 'resident');
   const calls = rows.filter(row => row.source !== 'resident');
 
   const renderRow = (row: Row) => (
-    <li key={row.id} style={{ padding: 0, border: 0, background: 'transparent' }}>
+    <li key={row.id} className="queue-row">
       <button className={`incident${row.source === 'sos' ? ' sos' : row.source === 'resident' ? ' resident' : ''}`}
         aria-pressed={selected === row.id} onClick={() => setSelected(row.id)}>
         <span className="top">
@@ -102,6 +122,11 @@ export function DispatchView({ origin, token, accountId, revision, onChanged }: 
         {row.source === 'sos' && !row.acknowledged && <span className="badge pending">Needs acknowledgement</span>}
         {row.source === 'resident' && !row.acknowledged && <span className="badge pending">Wants help</span>}
         {!!row.escalationLevel && <span className="badge accent">Escalated</span>}
+      </button>
+      <button type="button" className="ghost sm queue-delete" disabled={removing === row.id}
+        aria-label={`Delete ${row.publicCode ? 'job ' + row.publicCode : 'request'}`}
+        onClick={() => void remove(row)}>
+        {removing === row.id ? 'Deleting…' : 'Delete'}
       </button>
     </li>
   );
@@ -140,7 +165,9 @@ export function DispatchView({ origin, token, accountId, revision, onChanged }: 
       <div className="card">
         {selected
           ? <DispatchDetail key={selected} origin={origin} token={token} accountId={accountId}
-              incidentId={selected} revision={revision} onChanged={() => { void load(); onChanged(); }} />
+              incidentId={selected} revision={revision}
+              onChanged={() => { void load(); onChanged(); }}
+              onDeleted={() => { setSelected(undefined); setRows(previous => previous.filter(row => row.id !== selected)); onChanged(); }} />
           : <div className="empty">Select a request on the left to locate it, send a team, and record the outcome.</div>}
       </div>
     </div>

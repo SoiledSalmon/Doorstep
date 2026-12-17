@@ -4,13 +4,31 @@ import { messageForError } from '@doorstep/shared/errors';
 import { normalizeCode } from '@doorstep/shared/codes';
 import type { components } from '@doorstep/shared/api-types';
 import { RouteSteps } from './RouteSteps';
+import { send } from './lib/rest';
 
 type Incident = components['schemas']['Incident'];
 type ErrorCode = components['schemas']['ErrorCode'];
 type OccupantContext = components['schemas']['OccupantContext'];
 
-export function DispatchDetail({ origin, token, accountId, incidentId, revision, onChanged }: {
-  origin: string; token: string; accountId: string; incidentId: string; revision: number; onChanged: () => void;
+// The timeline stores event types; people read sentences.
+const EVENT_LABEL: Record<string, string> = {
+  'incident.created': 'Request received',
+  'incident.acknowledged': 'Seen by the desk',
+  'incident.located': 'Building located',
+  'incident.assigned': 'Responder sent',
+  'incident.reached': 'Responder reached the door',
+  'incident.couldnt_find': 'Responder could not find it',
+  'incident.cancelled': 'Cancelled',
+  'incident.closed': 'Closed',
+  'incident.deleted': 'Deleted from the queue',
+  'incident.escalated': 'Escalated — not picked up in time',
+  'incident.location_shared': 'Caller shared their location',
+  'incident.updated': 'Updated',
+};
+
+export function DispatchDetail({ origin, token, accountId, incidentId, revision, onChanged, onDeleted }: {
+  origin: string; token: string; accountId: string; incidentId: string; revision: number;
+  onChanged: () => void; onDeleted: () => void;
 }) {
   const api = createDoorstepClient(origin);
   const headers = { Authorization: 'Bearer ' + token };
@@ -125,6 +143,22 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     return result.error?.error.code;
   }
 
+  async function removeIncident() {
+    const code = (incident as { publicCode?: string | null } | undefined)?.publicCode;
+    const label = code ? `job ${code}` : 'this request';
+    if (!window.confirm(`Delete ${label}? It leaves the queue and its responder link stops working.`)) return;
+    setBusy(true);
+    try {
+      const result = await send(origin, token, 'DELETE', `/incidents/${incidentId}`);
+      if (!result.ok) { setStatus(messageForError(result.errorCode as never)); return; }
+      onDeleted();
+    } catch {
+      setStatus('The request could not be deleted. Refresh and try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!incident) return <p role="status">{status || 'Loading incident…'}</p>;
   return <section aria-label="Incident details">
     <h3>{incident.code ?? (incident.source === 'sos' ? 'Resident SOS' : 'Dispatch call')}</h3>
@@ -132,6 +166,11 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     {incident.flags.includes('far_from_registered_location') && <p>Caller may be away from the registered unit.</p>}
     {incident.flags.includes('registered_location_retired') && <p>The registered location has been retired.</p>}
     <p>{incident.status.replaceAll('_', ' ')} · {own ? 'You hold the lock' : incident.lock ? 'Locked by another dispatcher' : 'Unclaimed'}</p>
+    {!own && !ended && <p className="notice small" style={{ marginTop: '.5rem' }}>
+      {incident.lock
+        ? 'Another dispatcher is working on this one. Take over only if they have stopped.'
+        : 'Claim this request to locate it, route it, and send a team.'}
+    </p>}
     {!ended && <div className="actions">
       {incident.source === 'sos' && !incident.acknowledged && <button disabled={busy} onClick={() => void run(async () =>
         (await api.POST('/incidents/{incidentId}/acknowledgement', { headers, params: params() })).error?.error.code
@@ -151,11 +190,11 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
       <button disabled={busy}>Locate by code</button>
     </form>}
     {typeof incident.sosDistanceFromUnitM === 'number' && <p>Device position is {Math.round(incident.sosDistanceFromUnitM)} m from the registered unit.</p>}
-    {own && !ended && !incident.outcome && <button disabled={busy} onClick={() => void run(async () => {
+    {own && !ended && !incident.outcome && !received?.position && <button disabled={busy} onClick={() => void run(async () => {
       const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
       if (result.data?.url) setShareLink(result.data.url);
       return result.error?.error.code;
-    })}>Create caller location link</button>}
+    })}>Ask the caller for their location</button>}
     {shareLink && <p><a href={shareLink} rel="noreferrer" target="_blank">Open caller link</a>{' '}
       <button onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setStatus('Caller link copied.'))
         .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy caller link</button></p>}
@@ -180,22 +219,26 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     </>}
     {own && !ended && incident.location && <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>}
     {incident.routes[0] && <RouteSteps route={incident.routes[0]} />}
-    {!ended && <button disabled={busy} onClick={() => void run(async () => {
+    {!ended && incident.location?.unitId && <button disabled={busy} onClick={() => void run(async () => {
       const result = await api.GET('/incidents/{incidentId}/occupant-context', { headers, params: { path } });
       if (result.data) setOccupants(result.data);
       return result.error?.error.code;
-    }, false)}>Check consented occupant details</button>}
-    {occupants && <div>
+    }, false)}>Show occupant contact</button>}
+    {occupants && <div className="small">
+      <p className="muted">Shown only because this household agreed to share it.</p>
       {occupants.occupants.length ? <ul>{occupants.occupants.map((item, index) => <li key={index}>
         {[item.name, item.phone, item.notes].filter(Boolean).join(' · ')}
       </li>)}</ul> : <p>{occupants.status === 'vault_unavailable' ? 'Identity service unavailable.' :
-        occupants.status === 'not_located' ? 'Locate a unit to check consent.' : 'No consented details.'}</p>}
+        occupants.status === 'not_located' ? 'Locate a unit to check consent.' : 'This household has not agreed to share contact details.'}</p>}
     </div>}
     {!ended && !['reached', 'failed'].includes(incident.status) && (own || !incident.lock) && <form onSubmit={event => {
       event.preventDefault();
       void run(() => assign());
     }}>
-      <label>Responder call sign<input value={label} onChange={event => setLabel(event.target.value)} maxLength={40} required /></label>
+      <label>Responder call sign
+        <input value={label} onChange={event => setLabel(event.target.value)} maxLength={40} required placeholder="e.g. Team A" />
+        <span className="small muted">The name the responder sees, and the name in this log. Anything you both recognise: a team letter, a vehicle, a first name.</span>
+      </label>
       <button disabled={busy || !label.trim() || !incident.location}>Assign responder</button>
     </form>}
     {link && <div className="actions">
@@ -241,9 +284,14 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
         )).error?.error.code);
       }}>Cancel as false alarm</button>}
     </div>}
+    <div className="actions" style={{ marginTop: '1.2rem' }}>
+      <button type="button" className="ghost" disabled={busy} onClick={() => void removeIncident()}>
+        Delete request
+      </button>
+    </div>
     <h4>Timeline</h4>
     <ol>{incident.timeline.map((entry, index) => <li key={entry.at + index}>
-      {new Date(entry.at).toLocaleTimeString()} · {entry.kind.replaceAll('_', ' ')}
+      {new Date(entry.at).toLocaleTimeString()} · {EVENT_LABEL[entry.kind] ?? entry.kind.replaceAll('_', ' ')}
     </li>)}</ol>
     {status && <p role="status">{status}</p>}
   </section>;

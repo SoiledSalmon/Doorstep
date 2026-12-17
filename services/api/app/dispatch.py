@@ -130,7 +130,8 @@ def fingerprint(value):
 
 async def get_incident(db, incident_id, *, for_update=False):
     incident = await db.get(Incident, incident_id, with_for_update=for_update, populate_existing=for_update)
-    if incident is None:
+    # A deleted incident is gone from every surface, including responder links.
+    if incident is None or incident.deleted_at is not None:
         raise HTTPException(404)
     return incident
 
@@ -436,6 +437,9 @@ async def valid_link(db, secret, *, mutate=False):
         incident = await db.scalar(select(Incident).where(func.upper(Incident.public_code) == secret.upper()))
         if incident is None:
             return None, None, problem("LINK_INVALID", 404)
+        # A deleted or finished job says so, rather than pretending a team is still coming.
+        if incident.deleted_at is not None or incident.status in ENDED:
+            return None, None, problem("DISPATCH_ENDED", 410)
         token = await db.scalar(select(ResponderToken).where(
             ResponderToken.incident_id == incident.id, ResponderToken.revoked_at.is_(None),
             ResponderToken.assignment.is_not(None)).order_by(ResponderToken.created_at.desc()).limit(1))
@@ -654,3 +658,32 @@ async def cancel(incident_id: UUID, body: Cancellation, intent: Intent, actor: A
 async def close(incident_id: UUID, intent: Intent, actor: Account = Depends(require_dispatcher),
                 db: AsyncSession = Depends(get_registry_db)):
     return await finish(db, await get_incident(db, incident_id, for_update=True), actor, "closed")
+
+
+@router.delete("/incidents/{incident_id}", status_code=204)
+async def remove(incident_id: UUID, intent: Intent, actor: Account = Depends(require_dispatcher),
+                 db: AsyncSession = Depends(get_registry_db)):
+    """Take a request out of the queue.
+
+    The row stays behind: dispatch history is evidence, and a responder link that
+    was already handed out must resolve to 'gone' rather than to a live job.
+    """
+    incident = await get_incident(db, incident_id, for_update=True)
+    now = utc_now()
+
+    tokens = (await db.scalars(select(ResponderToken).where(
+        ResponderToken.incident_id == incident.id, ResponderToken.revoked_at.is_(None)))).all()
+    for token in tokens:
+        token.revoked_at = now
+
+    if incident.status not in RESOLVED and incident.status is not IncidentStatus.cancelled:
+        incident.status = IncidentStatus.cancelled
+        incident.cancelled_at, incident.cancelled_reason = now, "deleted"
+    incident.locked_by = incident.locked_at = incident.lock_expires_at = None
+    incident.deleted_at = now
+
+    await note_event(db, incident, "deleted", actor)
+    await append_event(db, "incident.deleted", {"incidentId": str(incident.id)},
+                       (AccountRole.admin, AccountRole.dispatcher))
+    await db.commit()
+    return Response(status_code=204)

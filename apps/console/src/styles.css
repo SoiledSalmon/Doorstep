@@ -248,6 +248,9 @@ form { display: grid; gap: .8rem; }
 .incident[aria-pressed="true"] { border-color: var(--orange); background: rgba(253, 123, 65, 0.08); }
 .incident.sos { border-inline-start: 3px solid var(--bad); }
 .incident.resident { border-inline-start: 3px solid var(--orange); }
+.queue-row { display: flex; gap: .45rem; align-items: stretch; padding: 0; border: 0; background: transparent; }
+.queue-row > .incident { flex: 1 1 auto; min-width: 0; }
+.queue-row > .queue-delete { align-self: center; }
 .incident .top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .incident .time { font: .78rem/1 var(--mono); color: var(--slate); }
 

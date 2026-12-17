@@ -75,6 +75,7 @@ async def list_incidents(
     ), else_=1)
     query = (select(Incident, Unit, Structure, Entrance, priority).outerjoin(Unit, Incident.unit_id == Unit.id)
              .outerjoin(Structure, Unit.structure_id == Structure.id).outerjoin(Entrance, Unit.entrance_id == Entrance.id))
+    query = query.where(Incident.deleted_at.is_(None))
     if status:
         requested = set(status.split(","))
         canonical = set(DISPLAY_STATUS.values()) | {"located"}

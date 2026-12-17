@@ -482,6 +482,9 @@ class Incident(Base):
     cancelled_at = Column(DateTime(timezone=True), nullable=True)
     cancelled_reason = Column(Text, nullable=True)
     closed_at = Column(DateTime(timezone=True), nullable=True)
+    # A deleted incident leaves the queue but stays in the table: dispatch history
+    # is evidence, and a responder link must resolve to "gone", not to nothing.
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
     public_address_at_creation = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
