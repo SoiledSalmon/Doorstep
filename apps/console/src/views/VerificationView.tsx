@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createDoorstepClient } from '@doorstep/shared/api';
 import { messageForError } from '@doorstep/shared/errors';
 import type { components } from '@doorstep/shared/api-types';
+import { send } from '../lib/rest';
 
 type Zone = components['schemas']['Zone'];
 type Structure = components['schemas']['Structure'];
@@ -9,6 +10,8 @@ type AccessPoint = components['schemas']['AccessPoint'];
 type EdgeFeature = components['schemas']['GraphEdgeCollection']['features'][number];
 type GraphStatus = components['schemas']['GraphStatus'];
 type Task = components['schemas']['VerificationTask'];
+type Assignee = { id: string; username: string };
+type TaskChange = { assigneeId: string } | { priority: number } | { status: 'dismissed'; note: string };
 type Grievance = components['schemas']['Grievance'];
 type Incident = components['schemas']['IncidentSummary'];
 
@@ -41,6 +44,57 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
   const [reports, setReports] = useState<Grievance[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [message, setMessage] = useState('');
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const [mapperChoices, setMapperChoices] = useState<Record<string, string>>({});
+  const [panelMessage, setPanelMessage] = useState('');
+  const [pending, setPending] = useState(0);
+  const busy = pending > 0;
+
+  async function runPanelRequest(request: () => Promise<void>, signal?: AbortSignal) {
+    setPending(count => count + 1);
+    if (!busy) setPanelMessage('');
+    try {
+      await request();
+    } catch {
+      if (!signal?.aborted) setPanelMessage(messageForError(undefined));
+    } finally {
+      setPending(count => count - 1);
+    }
+  }
+
+  async function loadTasks(signal?: AbortSignal) {
+    const { data } = await api.GET('/tasks', { headers, signal, params: { query: { status: 'open,assigned' as never, limit: 40 } } });
+    if (signal?.aborted) return;
+    if (data) setTasks(data.data);
+    else setPanelMessage(messageForError(undefined));
+  }
+
+  function updateTask(id: string, change: TaskChange) {
+    return runPanelRequest(async () => {
+      const result = await send<Task>(origin, token, 'PATCH', `/tasks/${id}`, change);
+      const updated = result.data;
+      if (!result.ok || !updated) {
+        setPanelMessage(messageForError(result.errorCode));
+        return;
+      }
+      setTasks(current => updated.status === 'dismissed'
+        ? current.filter(task => task.id !== id)
+        : current.map(task => task.id === id ? updated : task));
+      if ('assigneeId' in change) setMapperChoices(current => ({ ...current, [id]: '' }));
+    });
+  }
+
+  function decideReport(id: string, decision: 'confirmed' | 'rejected') {
+    return runPanelRequest(async () => {
+      const result = await send(origin, token, 'POST', `/grievances/${id}/decision`, { decision });
+      if (!result.ok) {
+        setPanelMessage(messageForError(result.errorCode));
+        return;
+      }
+      setReports(current => current.filter(report => report.id !== id));
+      if (decision === 'confirmed') await loadTasks();
+    });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,13 +117,14 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
     const controller = new AbortController();
     const signal = controller.signal;
 
-    api.GET('/tasks', { headers, signal, params: { query: { status: 'open,assigned' as never, limit: 40 } } })
-      .then(({ data }) => { if (!signal.aborted && data) setTasks(data.data); })
-      .catch(() => { /* empty state is fine */ });
+    void runPanelRequest(() => loadTasks(signal), signal);
 
-    api.GET('/grievances', { headers, signal, params: { query: { status: 'received,corroborating' as never, limit: 20 } } })
-      .then(({ data }) => { if (!signal.aborted && data) setReports(data.data); })
-      .catch(() => { /* empty state is fine */ });
+    void runPanelRequest(async () => {
+      const { data } = await api.GET('/grievances', { headers, signal, params: { query: { status: 'received,corroborating' as never, limit: 20 } } });
+      if (signal.aborted) return;
+      if (data) setReports(data.data);
+      else setPanelMessage(messageForError(undefined));
+    }, signal);
 
     api.GET('/incidents', { headers, signal, params: { query: { limit: 30 } } })
       .then(({ data }) => { if (!signal.aborted && data) setIncidents(data.data); })
@@ -77,6 +132,21 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
 
     return () => controller.abort();
   }, [origin, token, revision]);
+
+  useEffect(() => {
+    if (!zoneId) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    setAssignees([]);
+    setMapperChoices({});
+    void runPanelRequest(async () => {
+      const result = await send<{ data: Assignee[] }>(origin, token, 'GET', `/tasks/assignees?zoneId=${zoneId}`);
+      if (signal.aborted) return;
+      if (result.ok && result.data) setAssignees(result.data.data);
+      else setPanelMessage(messageForError(result.errorCode));
+    }, signal);
+    return () => controller.abort();
+  }, [origin, token, zoneId]);
 
   useEffect(() => {
     if (!zoneId) return;
@@ -108,7 +178,8 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
 
   const confirmed = structures.filter(s => s.status === 'confirmed').length;
   const waiting = structures.filter(s => s.status !== 'confirmed').length;
-  const openTasks = tasks.length;
+  const zoneTasks = tasks.filter(task => task.zoneId === zoneId);
+  const openTasks = zoneTasks.length;
   const openReports = reports.length;
   const openIncidents = incidents.filter(i => !['closed', 'cancelled'].includes(i.status)).length;
 
@@ -175,29 +246,59 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
             <h3>Needs remapping</h3>
             <span className="badge accent">{openTasks}</span>
           </div>
+          {panelMessage && <p className="small" role="alert">{panelMessage}</p>}
           {openTasks === 0
             ? <p className="muted small">Every door has been verified. Nothing to remap.</p>
             : <ul className="list">
-                {tasks.map(task => {
+                {zoneTasks.map(task => {
                   const targetId = task.target.type === 'structure' ? task.target.id : null;
+                  const building = structures.find(structure => structure.id === task.target.id);
+                  const assignee = assignees.find(mapper => mapper.id === task.assigneeId);
+                  const mapperId = mapperChoices[task.id] ?? '';
                   return (
                     <li key={task.id}>
+                      <div className="title">
+                        {REASON_LABEL[task.reason] ?? task.reason.replaceAll('_', ' ')}
+                      </div>
                       <div className="task-row">
-                        <div>
-                          <div className="title">
-                            {REASON_LABEL[task.reason] ?? task.reason.replaceAll('_', ' ')}
-                          </div>
-                          <div className="meta">
-                            {task.target.type.replaceAll('_', ' ')}
-                            {task.evidence.length ? ` · ${task.evidence.length} piece${task.evidence.length > 1 ? 's' : ''} of evidence` : ''}
-                          </div>
+                        <div className="meta">
+                          {building?.landmarkName || building?.code || task.target.type.replaceAll('_', ' ')}
+                          {task.evidence.length ? ` · ${task.evidence.length} piece${task.evidence.length > 1 ? 's' : ''} of evidence` : ''}
                         </div>
-                        <div className="actions" style={{ gap: '.4rem' }}>
-                          <span className={`prio p${task.priority}`}>{PRIO_LABEL[task.priority] ?? `P${task.priority}`}</span>
-                          {targetId && (
-                            <button className="ghost sm" onClick={() => onOpenStructure(targetId)}>Open →</button>
-                          )}
-                        </div>
+                        <span className={`prio p${task.priority}`}>{PRIO_LABEL[task.priority] ?? `P${task.priority}`}</span>
+                      </div>
+                      <div className="meta">
+                        {task.assigneeId ? `Sent to ${assignee?.username ?? task.assigneeId}` : 'Not sent to anyone yet'}
+                      </div>
+                      <div className="actions">
+                        <label>
+                          <select aria-label="Choose a mapper" value={mapperId} disabled={busy}
+                            onChange={event => {
+                              const value = event.target.value;
+                              setMapperChoices(current => ({ ...current, [task.id]: value }));
+                            }}>
+                            <option value="" disabled>Choose a mapper</option>
+                            {assignees.map(mapper => <option key={mapper.id} value={mapper.id}>{mapper.username}</option>)}
+                          </select>
+                        </label>
+                        <button className="sm" disabled={busy || !mapperId}
+                          onClick={() => updateTask(task.id, { assigneeId: mapperId })}>Send back to map</button>
+                        <label>
+                          <select aria-label="Priority" value={task.priority} disabled={busy}
+                            onChange={event => updateTask(task.id, { priority: Number(event.target.value) })}>
+                            {Object.entries(PRIO_LABEL).map(([value, label]) => (
+                              <option key={value} value={value}>{value} {label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <button className="ghost sm" disabled={busy} onClick={() => {
+                          if (window.confirm('Dismiss this task? The map will not be corrected.')) {
+                            void updateTask(task.id, { status: 'dismissed', note: 'Dismissed from verification' });
+                          }
+                        }}>Dismiss</button>
+                        {targetId && (
+                          <button className="ghost sm" disabled={busy} onClick={() => onOpenStructure(targetId)}>Open →</button>
+                        )}
                       </div>
                     </li>
                   );
@@ -212,6 +313,12 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
                   <li key={report.id}>
                     <div className="title">{report.category.replaceAll('_', ' ')}</div>
                     <div className="meta">{report.text ?? 'No description provided.'}</div>
+                    <div className="actions">
+                      <button className="sm" disabled={busy}
+                        onClick={() => decideReport(report.id, 'confirmed')}>Confirm - needs remapping</button>
+                      <button className="ghost sm" disabled={busy}
+                        onClick={() => decideReport(report.id, 'rejected')}>Reject</button>
+                    </div>
                   </li>
                 ))}
               </ul>}

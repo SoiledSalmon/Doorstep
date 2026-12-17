@@ -42,6 +42,17 @@ export type WalkPayload = {
   clientOpId: string;
 };
 
+export type TaskPayload = {
+  taskId: string;
+  result: 'verified_unchanged' | 'corrected' | 'not_found';
+  clientOpId: string;
+};
+
+export function newTaskPayload(taskId: string, result: TaskPayload['result']): TaskPayload {
+  // Fixed at enqueue time so a retry reports the same completion, not a second one.
+  return { taskId, result, clientOpId: crypto.randomUUID() };
+}
+
 export function newCapturePayload(input: Omit<CapturePayload, 'structureId' | 'entranceId' | 'unitIds' | 'clientOpIds'>): CapturePayload {
   return {
     ...input,
@@ -129,6 +140,14 @@ function captureOperations(payload: CapturePayload, seq: number) {
   return { structureId, operations };
 }
 
+function taskOperations(payload: TaskPayload, seq: number) {
+  return [{
+    clientOpId: payload.clientOpId, seq, opType: 'task.complete',
+    capturedAt: new Date().toISOString(),
+    payload: { taskId: payload.taskId, result: payload.result },
+  }];
+}
+
 function walkOperations(payload: WalkPayload, seq: number) {
   return [{
     clientOpId: payload.clientOpId, seq, opType: 'trace.submit',
@@ -168,10 +187,12 @@ export function makeTransport(origin: string, token: string, accountId: string) 
     try {
       const deviceId = await ensureDevice(origin, token, accountId);
       const seq = await nextSeq(origin, token, deviceId, accountId);
-      const payload = record.payload as CapturePayload & WalkPayload;
+      const payload = record.payload as CapturePayload & WalkPayload & TaskPayload;
       const built = record.kind === 'capture'
         ? captureOperations(payload, seq)
-        : { structureId: '', operations: walkOperations(payload, seq) };
+        : record.kind === 'walk'
+          ? { structureId: '', operations: walkOperations(payload, seq) }
+          : { structureId: '', operations: taskOperations(payload, seq) };
 
       const response = await send<{ results: { status: string; error?: { code?: string } }[] }>(
         origin, token, 'POST', '/sync/push', { operations: built.operations },

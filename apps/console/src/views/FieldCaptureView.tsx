@@ -4,11 +4,23 @@ import type { components } from '@doorstep/shared/api-types';
 import { MapCanvas } from './MapCanvas';
 import { prepareEvidencePhoto, prepareEvidenceFromFile, type PreparedPhoto } from '../ResponderPage';
 import { enqueue, newIdempotencyKey } from '../lib/outbox';
-import { ensureDevice, newCapturePayload } from '../lib/fieldSync';
+import { ensureDevice, newCapturePayload, newTaskPayload, type TaskPayload } from '../lib/fieldSync';
 import { useOutbox } from '../lib/useOutbox';
 
 type Zone = components['schemas']['Zone'];
 type Structure = components['schemas']['Structure'];
+type Task = components['schemas']['VerificationTask'];
+
+const REASON: Partial<Record<Task['reason'], string>> = {
+  dispatch_failure: 'Responder could not find the door',
+  grievance: 'A resident reported a problem here',
+  graph_problem: 'The walking path is wrong here',
+  unroutable_entrance: 'This door cannot be reached on foot',
+  reached_elsewhere: 'Responder arrived at a different place',
+  photo_missing: 'This building has no photo',
+  stale: 'Not checked in a while',
+  imagery_change: 'Imagery shows a change here',
+};
 
 const MATERIALS = ['brick', 'concrete', 'tin_sheet', 'wood', 'mixed', 'mud'];
 const COLOURS = ['red', 'blue', 'green', 'white', 'grey', 'cream', 'orange', 'brown'];
@@ -23,6 +35,7 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
   const [zones, setZones] = useState<Zone[]>([]);
   const [zoneId, setZoneId] = useState('');
   const [structures, setStructures] = useState<Structure[]>([]);
+  const [taskList, setTaskList] = useState<Task[]>([]);
   const [pin, setPin] = useState<{ lon: number; lat: number }>();
   const [form, setForm] = useState({ landmarkName: '', material: 'brick', floors: '1', colour: 'red', units: '1' });
   const [busy, setBusy] = useState(false);
@@ -61,12 +74,32 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
   useEffect(() => {
     if (!zoneId) return;
     const controller = new AbortController();
-    api.GET('/structures', { headers, signal: controller.signal, params: { query: {
+    const { signal } = controller;
+    api.GET('/structures', { headers, signal, params: { query: {
       zoneId, status: 'confirmed,pending_review,candidate' as never, limit: 200 } } })
-      .then(({ data }) => { if (!controller.signal.aborted && data) setStructures(data.data); })
-      .catch(() => { if (!controller.signal.aborted) setMessage('Could not load buildings.'); });
+      .then(({ data }) => { if (!signal.aborted && data) setStructures(data.data); })
+      .catch(() => { if (!signal.aborted) setMessage('Could not load buildings.'); });
+    api.GET('/tasks', { headers, signal, params: { query: { status: 'open,assigned' as never, limit: 50 } } })
+      .then(({ data }) => { if (!signal.aborted) setTaskList(data?.data ?? []); })
+      .catch(() => { if (!signal.aborted) setTaskList([]); });
     return () => controller.abort();
   }, [origin, token, zoneId, reload]);
+
+  async function answerTask(task: Task, result: TaskPayload['result']) {
+    setBusy(true);
+    try {
+      await enqueue({ kind: 'task', payload: newTaskPayload(task.id, result), idempotencyKey: newIdempotencyKey() });
+      const outcome = await flushNow();
+      if (outcome.sent > 0) {
+        setTaskList(current => current.filter(item => item.id !== task.id));
+        setMessage('Recorded. The dispatch desk will see it.');
+      } else {
+        setMessage('Saved on this phone. It will send as soon as the signal returns.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function set<K extends keyof typeof form>(key: K, value: string) {
     setForm(current => ({ ...current, [key]: value }));
@@ -178,9 +211,40 @@ export function FieldCaptureView({ origin, token, accountId, onChanged }: {
   }
 
   const pending = structures.filter(s => s.status === 'pending_review' || s.status === 'candidate');
+  const areaTasks = taskList.filter(task => task.zoneId === zoneId);
 
   return (
     <div className="stack">
+      <div className="card">
+        <div className="card-head">
+          <h3>Mapping requests</h3>
+          <span className="badge accent">{areaTasks.length}</span>
+        </div>
+        {areaTasks.length === 0
+          ? <p className="muted small">No mapping requests for this area.</p>
+          : <ul className="list">
+              {areaTasks.map(task => {
+                const structure = structures.find(s => s.id === task.target.id);
+                return (
+                  <li key={task.id}>
+                    <div className="title">{REASON[task.reason] ?? task.reason.replaceAll('_', ' ')}</div>
+                    <div className="meta">
+                      {structure ? structure.landmarkName || structure.code : task.target.type.replaceAll('_', ' ')}
+                    </div>
+                    <div className="actions">
+                      <button type="button" className="ghost sm" disabled={busy}
+                        onClick={() => void answerTask(task, 'verified_unchanged')}>It's fine as mapped</button>
+                      <button type="button" className="ghost sm" disabled={busy}
+                        onClick={() => void answerTask(task, 'corrected')}>I corrected it</button>
+                      <button type="button" className="ghost sm" disabled={busy}
+                        onClick={() => void answerTask(task, 'not_found')}>Not there any more</button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>}
+      </div>
+
       <div className="card tight">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div>

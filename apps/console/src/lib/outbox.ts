@@ -1,6 +1,6 @@
 export type OutboxRecord = {
   id: string;
-  kind: 'capture' | 'walk';
+  kind: 'capture' | 'walk' | 'task';
   payload: unknown;
   idempotencyKey: string;
   attempts: number;
