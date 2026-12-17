@@ -2777,6 +2777,8 @@ export interface components {
             note?: string | null;
             /** @description Routes pinned to this incident, newest first */
             routes: components["schemas"]["Route"][];
+            /** @enum {string|null} */
+            routeRefusal?: "OUTSIDE_NETWORK" | "NO_ROUTE" | "NO_GRAPH_PUBLISHED" | null;
             assignments: components["schemas"]["ResponderAssignment"][];
             locationShares: components["schemas"]["LocationShare"][];
             /** @enum {string|null} */
@@ -5541,6 +5543,11 @@ export interface operations {
                     responderLabel: string;
                     /** Format: uuid */
                     replacesAssignmentId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The confirmed route, or null for an explicit destination-only handoff.
+                     */
+                    expectedRouteId?: string | null;
                 };
             };
         };

@@ -16,7 +16,7 @@ function Page() {
     void els; return () => clearTimeout(t);
   }, [path]);
   const P = { '/': Home, '/how': How, '/try': Try, '/privacy': Privacy, '/pilot': Pilot }[path] ?? Home;
-  return <main key={path}><P /></main>;
+  return <main key={path + location.search}><P /></main>;
 }
 export default function App() {
   return (<RouterProvider><div className="bg" /><PathField /><Nav /><Page /><Footer /><Curtain /></RouterProvider>);

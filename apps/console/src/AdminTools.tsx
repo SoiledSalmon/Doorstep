@@ -85,8 +85,8 @@ export function AdminTools({ origin, token }: { origin: string; token: string })
     <h2>Administration</h2>
     <button disabled={busy} onClick={() => void work(load)}>Refresh</button>
     {address && <div>
-      <p>Enrollment address · <a href={address.baseUrl}>{address.baseUrl}</a></p>
-      <QrCode value={address.baseUrl} label="QR code for the enrollment address" />
+      <p>Connect to Doorstep · <a href={address.baseUrl}>{address.baseUrl}</a></p>
+      <QrCode value={address.qrPayload ?? address.baseUrl} label="Doorstep enrollment QR" />
     </div>}
     <details>
       <summary>Invite staff</summary>
@@ -113,10 +113,15 @@ export function AdminTools({ origin, token }: { origin: string; token: string })
       <button disabled={busy}>Save account</button>
     </form>}
     <ZoneAdmin origin={origin} token={token} zones={zones} reload={load} />
-    <h3>Devices</h3>
-    <ul>{devices.map(device => <li key={device.id}>
-      {device.label} · {device.status}{device.status === 'active' && <button disabled={busy} onClick={() => {
-        if (!window.confirm('Revoke this device’s access? Unsynced work will remain on the device.')) return;
+    <details>
+    <summary>Devices</summary>
+    <ul className="review-items">{devices.map(device => <li key={device.id}>
+      <strong>{device.label}</strong> · {device.status}
+      <p>{device.lastReportedPending
+        ? `Last reported · ${device.lastReportedPending.pendingOps} operations, ${device.lastReportedPending.pendingPhotos} photos, ${device.lastReportedPending.pendingConsents} consent records pending`
+        : 'No pending-work report available.'}</p>
+      {device.status === 'active' && <button disabled={busy} onClick={() => {
+        if (!window.confirm(`Revoke access for ${device.label}? Unsynced work will remain on the device.`)) return;
         void work(async () => {
           const result = await api.POST('/devices/{deviceId}/revoke', {
             headers, params: { path: { deviceId: device.id }, header: { 'Idempotency-Key': crypto.randomUUID() } },
@@ -130,8 +135,11 @@ export function AdminTools({ origin, token }: { origin: string; token: string })
         });
       }}>Revoke</button>}
     </li>)}</ul>
-    <h3>Recent audit</h3>
-    <ul>{audit.map(item => <li key={item.id}>{new Date(item.at).toLocaleString()} · {item.action} · {item.targetType}</li>)}</ul>
+    </details>
+    <details>
+      <summary>Recent audit</summary>
+      <ul className="review-items">{audit.map(item => <li key={item.id}>{new Date(item.at).toLocaleString()} · {item.action} · {item.targetType}</li>)}</ul>
+    </details>
     {status && <p role="status">{status}</p>}
   </section>;
 }

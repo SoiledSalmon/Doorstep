@@ -118,6 +118,10 @@ assert.equal(routing.data?.target.entranceId, entrance.id);
 assert.ok(routing.data.distanceM > 80);
 
 const assignment = { headers: dispatcher, params: { path, header: intent() }, body: { responderLabel: 'Fixture team' } };
+const stalePreview = await api.POST('/incidents/{incidentId}/assignments', {
+  ...assignment, params: { path, header: intent() }, body: { ...assignment.body, expectedRouteId: randomUUID() },
+});
+assert.equal(stalePreview.response.status, 409);
 const rejected = await api.POST('/incidents/{incidentId}/assignments', { ...assignment, headers: secondDispatcher });
 assert.equal(rejected.error?.error.code, 'INCIDENT_LOCKED');
 const assigned = await api.POST('/incidents/{incidentId}/assignments', assignment);

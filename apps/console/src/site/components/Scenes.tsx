@@ -16,7 +16,7 @@ export function SceneMap() {
         <div className="mini"><CityMap active={null} /></div>
         {rows.map((r, i) => <div className="qrow" key={r} data-done={synced}><span>{r}</span><span style={{ transitionDelay: `${i * 140}ms` }}>{synced ? 'Synced' : 'Saved on phone'}</span></div>)}
       </div>
-      <div className="phone__foot"><button className="pbtn">Save and keep walking</button></div>
+      <div className="phone__foot"><span>Example · Walk saved</span></div>
     </div></div>
   );
 }
@@ -44,7 +44,7 @@ export function SceneDispatch() {
       <div className="stamp" style={{ justifySelf: 'start' }}>{tgt.code}</div>
       <div className="mini"><CityMap active={tgt} /></div>
       <div className="pair"><div><span className="muted">Walk from gate</span><b>{r.metres} m · {r.minutes} min</b></div><div><span className="muted">Entrance</span><b>{tgt.label}</b></div></div>
-      <button className="pbtn pbtn--o">Send responder link</button>
+      <p>Example · Responder receives a private link</p>
     </div>
   );
 }

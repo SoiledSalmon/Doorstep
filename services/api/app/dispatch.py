@@ -59,6 +59,7 @@ class Location(BaseModel):
 class Assignment(BaseModel):
     responderLabel: str = Field(min_length=1, max_length=40, pattern=r"\S")
     replacesAssignmentId: UUID | None = None
+    expectedRouteId: UUID | None = None
 
 
 class Evidence(BaseModel):
@@ -233,6 +234,7 @@ async def details(db, incident):
             "sosPosition": raw_position if "lon" in raw_position else None,
             "sosDistanceFromUnitM": round(distance, 1) if distance is not None else None,
             "location": {key: value for key, value in location.items() if key != "routeRequest"} if location else None, "routes": [incident.pinned_route] if incident.pinned_route else [],
+            "routeRefusal": incident.route_refusal,
             "assignments": [assignment_data(token, incident, await outcome_for(db, token.id)) for token in tokens],
             "locationShares": [location_share_data(share, incident) for share in shares], "timeline": timeline,
             "outcome": "reached" if incident.reached_at else "failed" if incident.couldnt_find_at else None,
@@ -365,6 +367,10 @@ async def assign(incident_id: UUID, body: Assignment, intent: Intent, request: R
     if not structure or not structure.code or structure.status.value == "retired":
         return problem("INCIDENT_NOT_LOCATED", 422)
     route = incident.pinned_route
+    if "expectedRouteId" in body.model_fields_set:
+        expected = str(body.expectedRouteId) if body.expectedRouteId else None
+        if (route["id"] if route else None) != expected:
+            return problem("CONFLICT", 409)
     if not route and incident.route_refusal not in {"OUTSIDE_NETWORK", "NO_ROUTE", "NO_GRAPH_PUBLISHED"}:
         return problem("TOKEN_ROUTE_UNAVAILABLE", 422)
     now = utc_now()

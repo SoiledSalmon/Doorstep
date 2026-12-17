@@ -4,29 +4,47 @@ export const ROUTES: Record<string, string> = { '/': 'Doorstep', '/how': 'How it
 interface Ctx { path: string; go: (to: string) => void; phase: 'idle' | 'in' | 'out'; label: string }
 const C = createContext<Ctx>({ path: '/', go: () => {}, phase: 'idle', label: '' });
 export const useRouter = () => useContext(C);
-const clean = (p: string) => (ROUTES[p] ? p : '/');
+function clean(raw: string) {
+  const url = new URL(raw, window.location.origin);
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  return Object.hasOwn(ROUTES, pathname) ? pathname : '/';
+}
 
 export function RouterProvider({ children }: { children: ReactNode }) {
-  const [path, setPath] = useState(() => clean(location.pathname));
+  const [address, setAddress] = useState(() => location.href);
+  const path = clean(address);
   const [phase, setPhase] = useState<'idle' | 'in' | 'out'>('idle');
   const [label, setLabel] = useState('');
-  const busy = useRef(false);
+  const timers = useRef<number[]>([]);
+  const cancelTransition = useCallback(() => { timers.current.forEach(clearTimeout); timers.current = []; }, []);
 
-  const swap = useCallback((to: string, push: boolean) => {
-    if (push) history.pushState({}, '', to);
-    setPath(to); window.scrollTo(0, 0); document.title = to === '/' ? 'Doorstep' : `${ROUTES[to]} · Doorstep`;
+  const swap = useCallback((raw: string, push: boolean) => {
+    const to = clean(raw);
+    if (push) history.pushState({}, '', raw);
+    setAddress(location.href); window.scrollTo(0, 0); document.title = to === '/' ? 'Doorstep' : `${ROUTES[to]} · Doorstep`;
   }, []);
 
   const go = useCallback((raw: string) => {
-    const to = clean(raw);
-    if (busy.current || to === path) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { swap(to, true); return; }
-    busy.current = true; setLabel(ROUTES[to]); setPhase('in');
-    setTimeout(() => { swap(to, true); setPhase('out'); }, 760);
-    setTimeout(() => { setPhase('idle'); busy.current = false; }, 1400);
-  }, [path, swap]);
+    cancelTransition();
+    if (new URL(raw, location.origin).href === location.href) {
+      setPhase('idle');
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { swap(raw, true); setPhase('idle'); return; }
+    setLabel(ROUTES[clean(raw)]);
+    setPhase('in');
+    timers.current = [
+      window.setTimeout(() => { swap(raw, true); setPhase('out'); }, 220),
+      window.setTimeout(() => setPhase('idle'), 500),
+    ];
+  }, [cancelTransition, swap]);
 
-  useEffect(() => { const f = () => swap(clean(location.pathname), false); addEventListener('popstate', f); return () => removeEventListener('popstate', f); }, [swap]);
+  useEffect(() => {
+    const onPop = () => { cancelTransition(); setPhase('idle'); swap(location.href, false); };
+    addEventListener('popstate', onPop);
+    return () => { removeEventListener('popstate', onPop); cancelTransition(); };
+  }, [cancelTransition, swap]);
   return <C.Provider value={{ path, go, phase, label }}>{children}</C.Provider>;
 }
 

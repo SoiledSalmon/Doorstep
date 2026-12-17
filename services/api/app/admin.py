@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from app.database import get_registry_db
@@ -15,10 +15,13 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 @router.get("/public-address")
 async def get_public_address(
+    request: Request,
     db: AsyncSession = Depends(get_registry_db),
     account: Account = Depends(require_console),
 ):
     base_url, since = await current_address(db)
+    if base_url == "http://localhost:8080":
+        base_url = str(request.base_url).rstrip("/")
     return {"baseUrl": base_url, "since": since, "qrPayload": qr_payload(base_url)}
 
 

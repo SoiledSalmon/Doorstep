@@ -14,6 +14,7 @@ export function DispatchQueue({ origin, token, accountId, revision }: { origin: 
   const [loading, setLoading] = useState(false);
   const api = createDoorstepClient(origin);
   const currentRequest = useRef<AbortController>(null);
+  const back = useRef<HTMLButtonElement>(null);
 
   async function load(after?: string) {
     currentRequest.current?.abort();
@@ -43,6 +44,9 @@ export function DispatchQueue({ origin, token, accountId, revision }: { origin: 
     void load();
     return () => currentRequest.current?.abort();
   }, [origin, token, revision]);
+  useEffect(() => {
+    if (selected && matchMedia('(max-width: 42rem)').matches) back.current?.focus();
+  }, [selected]);
 
   async function newCall() {
     setLoading(true);
@@ -64,10 +68,12 @@ export function DispatchQueue({ origin, token, accountId, revision }: { origin: 
 
   return (
     <section aria-label="Dispatch queue">
-      <h2>Dispatch queue</h2>
-      <button disabled={loading} onClick={() => void newCall()}>New call</button>
-      {selected && <DispatchDetail key={selected} origin={origin} token={token} accountId={accountId}
-        incidentId={selected} revision={revision} onChanged={() => void load()} />}
+      <div className="dispatch-heading">
+        <h2>Dispatch queue</h2>
+        <button disabled={loading} onClick={() => void newCall()}>New call</button>
+      </div>
+      <div className="dispatch-columns" data-selected={Boolean(selected)}>
+      <div className="dispatch-list">
       {message && <p role="status">{message}</p>}
       {loading && !rows.length && <p role="status">Loading incidents…</p>}
       {!loading && !message && !rows.length && <p>No incidents.</p>}
@@ -79,9 +85,16 @@ export function DispatchQueue({ origin, token, accountId, revision }: { origin: 
         {!row.acknowledged && row.source === 'sos' && <div>Awaiting acknowledgement</div>}
         {row.flags.includes('position_unavailable') && <div>Device GPS unavailable</div>}
         {row.flags.includes('registered_location_retired') && <div>Registered location retired</div>}
-        <button aria-pressed={selected === row.id} onClick={() => select(row.id)}>Open incident</button>
+        <button id={'incident-' + row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}>Open incident</button>
       </li>)}</ul>
       {cursor && <button disabled={loading} onClick={() => void load(cursor)}>Load older incidents</button>}
+      </div>
+      {selected && <div className="dispatch-focus">
+        <button ref={back} className="staff-secondary" onClick={() => { select(undefined); requestAnimationFrame(() => document.getElementById('incident-' + selected)?.focus()); }}>Back to queue</button>
+      {selected && <DispatchDetail key={selected} origin={origin} token={token} accountId={accountId}
+        incidentId={selected} revision={revision} onChanged={() => void load()} />}
+      </div>}
+      </div>
     </section>
   );
 }

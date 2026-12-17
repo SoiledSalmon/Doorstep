@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CodePlate } from '../components/CodePlate';
 import { CityMap } from '../components/CityMap';
 import { coded, byCode, ROUTES, unreachable, nearestCoded, buildings, type Building, type Pt } from '../lib/world';
@@ -25,10 +25,20 @@ function Workings({ code }: { code: string }) {
 
 export default function Try() {
   const [mode, setMode] = useState<Mode>('code');
-  const [code, setCode] = useState(samples[0]); const [q, setQ] = useState(''); const [picked, setPicked] = useState<Building | null>(null);
+  const [code, setCode] = useState(() => {
+    const requested = new URLSearchParams(location.search).get('code');
+    return requested && (byCode(requested) || requested === unreachable.code) ? requested : samples[0];
+  }); const [q, setQ] = useState(''); const [picked, setPicked] = useState<Building | null>(null);
   const [caller, setCaller] = useState<Pt | null>(null); const [replay, setReplay] = useState(0);
   const [outcome, setOutcome] = useState<'reached' | 'lost' | null>(null); const [tasks, setTasks] = useState<Task[]>([]);
   const [flagged, setFlagged] = useState<Set<string>>(new Set());
+
+  const results = useRef<HTMLDivElement>(null);
+  const [mapPoint, setMapPoint] = useState<Pt>([320, 260]);
+  function placeCaller(point: Pt) {
+    setMapPoint(point); setCaller(point); setPicked(null); setOutcome(null);
+    if (matchMedia('(max-width: 760px)').matches) requestAnimationFrame(() => results.current?.scrollIntoView({ block: 'nearest' }));
+  }
 
   const { state, code: c } = inspect(code);
   const fromCode = state === 'ok' ? (byCode(c) ?? (c === unreachable.code ? unreachable : null)) : null;
@@ -37,7 +47,7 @@ export default function Try() {
   const refused = !!active && !route;
   const hits = q.trim() ? coded.filter(b => `${b.label} ${b.attrs}`.toLowerCase().includes(q.trim().toLowerCase())) : [];
   const select = (b: Building) => { setPicked(b); setOutcome(null); setReplay(r => r + 1); };
-  const lost = () => { if (!active) return; setOutcome('lost'); setFlagged(s => new Set(s).add(active.id)); setTasks(t => t.some(x => x.id === active.id) ? t : [{ id: active.id, code: active.code!, label: active.label!, done: false }, ...t]); };
+  const lost = () => { if (!active) return; setOutcome('lost'); setFlagged(s => new Set(s).add(active.id)); setTasks(t => t.some(x => x.id === active.id) ? t.map(x => x.id === active.id ? { ...x, done: false } : x) : [{ id: active.id, code: active.code!, label: active.label!, done: false }, ...t]); };
   const verify = (id: string) => { setTasks(t => t.map(x => x.id === id ? { ...x, done: true } : x)); setFlagged(s => { const n = new Set(s); n.delete(id); return n; }); };
   const tab = (m: Mode, l: string) => <button className="tab" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setOutcome(null); setReplay(r => r + 1); }}>{l}</button>;
 
@@ -56,7 +66,8 @@ export default function Try() {
                 {q && !hits.length && <div className="empty">Nothing matches. Try another colour or landmark.</div>}{!q && <div className="empty">Search what a caller can see, not what they know.</div>}</div></>}
             {mode === 'caller' && <>
               <p className="muted">The caller opens a one-time link and their browser shares a position. Click the map to place them.</p>
-              {caller ? <div className="results">{nearestCoded(caller).map(({ b, d }) => <button key={b.id} className="rbtn" onClick={() => select(b)}><span><b>{b.label}</b><span className="muted">{Math.round(d)} m away</span></span><span className="mono">{b.code}</span></button>)}</div> : <div className="empty">No position shared yet.</div>}</>}
+              <div ref={results}><p role="status">{caller ? nearestCoded(caller).length + ' nearby doors' : 'No position shared yet.'}</p></div>
+              {caller && <div className="results">{nearestCoded(caller).map(({ b, d }) => <button key={b.id} className="rbtn" onClick={() => select(b)}><span><b>{b.label}</b><span className="muted">{Math.round(d)} m away</span></span><span className="mono">{b.code}</span></button> )}</div>}</>}
           </div>
 
           {refused && <div className="refusal"><b>Can't route to this door.</b><span>{active!.code} is a valid code, but no known path reaches its entrance. Sending someone anyway could be worse than waiting for a mapper to walk it.</span></div>}
@@ -67,14 +78,22 @@ export default function Try() {
             <ol className="steplist">{route.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
             <div className="seg"><button aria-pressed={outcome === 'reached'} onClick={() => setOutcome('reached')}>Responder: reached</button><button aria-pressed={outcome === 'lost'} onClick={lost}>Responder: couldn't find it</button></div>
             {outcome === 'reached' && <p className="muted">Outcome returns to the dispatcher. Nothing else changes.</p>}
-            {outcome === 'lost' && <p style={{ color: 'var(--orange-ink)', fontWeight: 600 }}>A priority-1 verification task was created below.</p>}
+            {outcome === 'lost' && <p style={{ color: 'var(--orange-ink)', fontWeight: 600 }}>A priority-1 verification task is open below.</p>}
           </div>}
         </div>
 
         <div style={{ display: 'grid', gap: 24, position: 'sticky', top: 100 }}>
           <div className="mapframe">
-            <CityMap active={active} hot={mode !== 'code' || true} flagged={flagged} replay={replay} onPick={b => { setMode('landmark'); select(b); }} onPoint={mode === 'caller' ? setCaller : undefined} />
-            {caller && mode === 'caller' && <svg viewBox="0 0 640 520" className="map" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><circle cx={caller[0]} cy={caller[1]} r="8" fill="#25282b" stroke="#fbf9f6" strokeWidth="3" /><circle className="mk-ring" cx={caller[0]} cy={caller[1]} r="9" /></svg>}
+            <CityMap active={active} hot={mode !== 'caller'} flagged={flagged} replay={replay} onPick={b => { setMode('landmark'); select(b); }} onPoint={mode === 'caller' ? placeCaller : undefined} />
+            {mode === 'caller' && <button className="btn btn--ghost" onClick={() => placeCaller(mapPoint)}
+              onKeyDown={event => {
+                const moves: Record<string, Pt> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
+                const delta = moves[event.key];
+                if (!delta) return;
+                event.preventDefault();
+                setMapPoint(([x, y]) => [Math.min(640, Math.max(0, x + delta[0])), Math.min(520, Math.max(0, y + delta[1]))]);
+              }}>Place caller marker · Move with arrow keys</button>}
+            {mode === 'caller' && <svg viewBox="0 0 640 520" className="map" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><circle cx={mapPoint[0]} cy={mapPoint[1]} r="8" fill="#25282b" stroke="#fbf9f6" strokeWidth="3" /><circle className="mk-ring" cx={mapPoint[0]} cy={mapPoint[1]} r="9" /></svg>}
             <div className="legend"><span><i style={{ background: 'var(--sand)' }} />Coded building</span><span><i style={{ background: 'var(--orange)' }} />Route</span><span><i style={{ background: 'var(--charcoal)' }} />Gate</span><span><i style={{ border: '1.5px dashed var(--orange)' }} />Needs a visit</span></div>
           </div>
           <div className="panel"><h3 style={{ fontSize: '1.125rem' }}>Verification queue</h3>

@@ -3,6 +3,8 @@ import { createDoorstepClient } from '@doorstep/shared/api';
 import { messageForError } from '@doorstep/shared/errors';
 import type { components } from '@doorstep/shared/api-types';
 
+const statusQuery = { array: { style: 'form', explode: false } } as const;
+
 type Task = components['schemas']['VerificationTask'];
 type Report = components['schemas']['Grievance'];
 type ErrorCode = components['schemas']['ErrorCode'];
@@ -21,13 +23,13 @@ export function FeedbackReview({ origin, token, revision }: { origin: string; to
   async function load(signal?: AbortSignal, after?: string) {
     const query = { limit: 25, cursor: after };
     if (tab === 'tasks') {
-      const result = await client.GET('/tasks', { signal, headers, params: { query: { ...query, status: ['open', 'assigned'] } } });
+      const result = await client.GET('/tasks', { signal, headers, querySerializer: statusQuery, params: { query: { ...query, status: ['open', 'assigned'] } } });
       if (signal?.aborted) return;
       if (!result.data) throw new Error();
       setTasks(previous => after ? [...previous, ...result.data!.data.filter(row => !previous.some(item => item.id === row.id))] : result.data!.data);
       setCursor(result.data.nextCursor);
     } else {
-      const result = await client.GET('/grievances', { signal, headers, params: { query: { ...query, status: ['received', 'corroborating'] } } });
+      const result = await client.GET('/grievances', { signal, headers, querySerializer: statusQuery, params: { query: { ...query, status: ['received', 'corroborating'] } } });
       if (signal?.aborted) return;
       if (!result.data) throw new Error();
       setReports(previous => after ? [...previous, ...result.data!.data.filter(row => !previous.some(item => item.id === row.id))] : result.data!.data);

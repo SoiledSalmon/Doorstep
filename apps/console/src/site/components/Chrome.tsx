@@ -20,14 +20,14 @@ export function Nav() {
     <header className="nav" data-solid={solid || open}>
       <div className="nav__in">
         <Link to="/" className="brand"><Mark />Doorstep</Link>
-        <nav className="nav__links" ref={wrap} aria-label="Main"><span className="nav__pill" ref={pill} />{links.map(([to, l]) => <Link key={to} to={to}>{l}</Link>)}</nav>
+        <nav className="nav__links" ref={wrap} aria-label="Main"><span className="nav__pill" ref={pill} />{links.map(([to, l]) => <Link key={to} to={to}>{l}</Link>)}<a href="/console">Staff console</a><a href="/report">Report a problem</a></nav>
         <div className="nav__cta">
           <a className="btn btn--sm btn--ghost" href={site.repo} target="_blank" rel="noreferrer">Source <ArrowUR /></a>
           <button className="burger" aria-expanded={open} aria-label="Menu" onClick={() => setOpen(o => !o)}><i /><i /></button>
         </div>
       </div>
     </header>
-    <div className="sheet" data-open={open}>{[['/', 'Home'], ...links].map(([to, l], i) => <Link key={to} to={to} style={{ '--i': i }}>{l}</Link>)}</div>
+    <div className="sheet" data-open={open}>{[['/', 'Home'], ...links].map(([to, l], i) => <Link key={to} to={to} style={{ '--i': i }}>{l}</Link>)}<a href="/console">Staff console</a><a href="/report">Report a problem</a></div>
   </>);
 }
 

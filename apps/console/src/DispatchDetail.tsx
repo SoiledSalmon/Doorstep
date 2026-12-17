@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createDoorstepClient } from '@doorstep/shared/api';
 import { messageForError } from '@doorstep/shared/errors';
 import { normalizeCode } from '@doorstep/shared/codes';
@@ -26,6 +26,20 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
   const [shareMatch, setShareMatch] = useState<string>();
   const [label, setLabel] = useState('');
   const [occupants, setOccupants] = useState<OccupantContext>();
+  const [points, setPoints] = useState<components['schemas']['AccessPoint'][]>();
+  const [pointError, setPointError] = useState(false);
+  const [pointReload, reloadPoints] = useState(0);
+  const [originPoint, setOriginPoint] = useState('');
+  const [routeCheck, setRouteCheck] = useState<{ key: string; id?: string; refusal?: ErrorCode }>();
+  const intent = useRef<{ label: string; key: string; routeId: string | null; replaces?: string }>(undefined);
+  const structureId = incident?.location?.structureId;
+  const destination = [structureId, incident?.location?.unitId, incident?.location?.entranceId].join('/');
+  const routeKey = destination + '/' + originPoint;
+  const pinned = incident?.routes[0];
+  const checked = routeCheck?.key === routeKey ? routeCheck : undefined;
+  const hasRoute = !!pinned && ((!routeCheck && !originPoint) || checked?.id === pinned.id);
+  const refusal = routeCheck ? checked?.refusal : !originPoint ? incident?.routeRefusal : undefined;
+  const withoutRoute = !pinned && !!refusal && ['NO_GRAPH_PUBLISHED', 'NO_ROUTE', 'OUTSIDE_NETWORK'].includes(refusal);
   const own = incident?.lock?.holder.id === accountId;
   const ended = incident?.status === 'closed' || incident?.status === 'cancelled';
   const latestShare = incident?.locationShares.find(share => share.positions?.length);
@@ -49,6 +63,30 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
   useEffect(() => {
     if (ended) { setLink(''); setShareLink(''); }
   }, [ended]);
+
+  useEffect(() => {
+    setOriginPoint('');
+    setRouteCheck(undefined);
+    setOccupants(undefined);
+  }, [destination]);
+
+  useEffect(() => {
+    if (!own) { setLink(''); setShareLink(''); setOccupants(undefined); }
+    setPoints(undefined);
+    setPointError(false);
+    const controller = new AbortController();
+    if (own && structureId && !ended) {
+      const options = { headers, signal: controller.signal };
+      void (async () => {
+        const structure = await api.GET('/structures/{structureId}', { ...options, params: { path: { structureId } } });
+        if (!structure.data) throw new Error();
+        const response = await api.GET('/zones/{zoneId}/access-points', { ...options, params: { path: { zoneId: structure.data.zoneId } } });
+        if (!response.data) throw new Error();
+        if (!controller.signal.aborted) setPoints(response.data.filter(point => point.status === 'active'));
+      })().catch(() => { if (!controller.signal.aborted) setPointError(true); });
+    }
+    return () => controller.abort();
+  }, [origin, token, own, structureId, ended, pointReload]);
 
   async function run(work: () => Promise<ErrorCode | undefined>, changes = true) {
     setBusy(true);
@@ -113,15 +151,36 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     if (!location) return 'INCIDENT_NOT_LOCATED';
     const target = location.unitId ? { unitId: location.unitId }
       : location.entranceId ? { entranceId: location.entranceId } : { structureId: location.structureId! };
-    return (await api.POST('/routes', { headers, params: { header: params().header },
-      body: { incidentId, target } })).error?.error.code;
+    setRouteCheck({ key: routeKey });
+    const result = await api.POST('/routes', { headers, params: { header: params().header },
+      body: { incidentId, target, originAccessPointId: originPoint || undefined } });
+    const refusal = result.error?.error.code;
+    setRouteCheck({ key: routeKey, id: result.data?.id, refusal });
+    if (refusal === 'ORIGIN_INVALID') reloadPoints(value => value + 1);
+    return refusal;
   }
 
-  async function assign(replacesAssignmentId?: string) {
+  async function assign(responderLabel: string, replacesAssignmentId?: string) {
+    if (!hasRoute && (!withoutRoute || !window.confirm('Send the destination without walking directions?'))) return;
+    const current = await api.GET('/incidents/{incidentId}', { headers, params: { path } });
+    if (!current.data) return current.error?.error.code;
+    const location = current.data.location;
+    if (current.data.routes[0]?.id !== pinned?.id ||
+        [location?.structureId, location?.unitId, location?.entranceId].join('/') !== destination ||
+        current.data.lock?.holder.id !== incident?.lock?.holder.id ||
+        current.data.lock?.acquiredAt !== incident?.lock?.acquiredAt) {
+      setStatus('The incident changed. Review the destination and route again.');
+      return;
+    }
+    const routeId = pinned?.id ?? null;
+    const attempt = intent.current?.label === responderLabel && intent.current?.replaces === replacesAssignmentId && intent.current?.routeId === routeId
+      ? intent.current : { label: responderLabel, key: crypto.randomUUID(), replaces: replacesAssignmentId, routeId };
+    intent.current = attempt;
     const result = await api.POST('/incidents/{incidentId}/assignments', {
-      headers, params: params(), body: { responderLabel: label.trim(), replacesAssignmentId },
+      headers, params: { path, header: { 'Idempotency-Key': attempt.key } },
+      body: { responderLabel, replacesAssignmentId, expectedRouteId: routeId },
     });
-    if (result.data?.url) setLink(result.data.url);
+    if (result.data?.url) { setLink(result.data.url); intent.current = undefined; }
     return result.error?.error.code;
   }
 
@@ -155,13 +214,13 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
       const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
       if (result.data?.url) setShareLink(result.data.url);
       return result.error?.error.code;
-    })}>Create caller location link</button>}
+    })}>Share caller location</button>}
     {shareLink && <p><a href={shareLink} rel="noreferrer" target="_blank">Open caller link</a>{' '}
       <button onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setStatus('Caller link copied.'))
         .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy caller link</button></p>}
-    {received?.landmarkText && <p>Caller landmark � {received.landmarkText}</p>}
-    {received?.position && <p>Caller position � {received.position.lat.toFixed(5)}, {received.position.lon.toFixed(5)}
-      {received.resubmission ? ' � Updated' : ''}</p>}
+    {received?.landmarkText && <p>Caller landmark · {received.landmarkText}</p>}
+    {received?.position && <p>Caller position · {received.position.lat.toFixed(5)}, {received.position.lon.toFixed(5)}
+      {received.resubmission ? ' · Updated' : ''}</p>}
     {own && !ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <>
       <form onSubmit={event => { event.preventDefault(); void run(() => findStructures(), false); }}>
         <label>Landmark or colour<input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} maxLength={120} /></label>
@@ -175,11 +234,29 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
           headers, params: params(), body: { method: shareMatch ? 'location_share' : 'search',
             structureId: item.id, locationShareId: shareMatch },
         })).error?.error.code)}>{item.landmarkName || item.code || item.material}
-          {item.distanceM !== undefined ? ' � ' + Math.round(item.distanceM) + ' m' : ''}</button>
+          {item.distanceM !== undefined ? ' · ' + Math.round(item.distanceM) + ' m' : ''}</button>
       </li>)}</ul>}
     </>}
-    {own && !ended && incident.location && <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>}
-    {incident.routes[0] && <RouteSteps route={incident.routes[0]} />}
+    {own && !ended && incident.location && <fieldset>
+      <legend>Walking route</legend>
+      <label>Start at<select value={originPoint} disabled={busy || !points} onChange={event => setOriginPoint(event.target.value)}>
+        <option value="">Automatic (nearest)</option>
+        {originPoint && !points?.some(point => point.id === originPoint) && <option value={originPoint} disabled>Unavailable access point</option>}
+        {points?.map(point => <option key={point.id} value={point.id}>{point.label}</option>)}
+      </select></label>
+      {!points && <p role="status">{pointError ? 'Could not load access points.' : 'Loading access points…'}</p>}
+      {pointError && <button onClick={() => reloadPoints(value => value + 1)}>Retry access points</button>}
+      {points?.length === 0 && <p>No active access points for this destination.</p>}
+      <button disabled={busy || !points || Boolean(originPoint && !points.some(point => point.id === originPoint))}
+        onClick={() => void run(route)}>Compute walking route</button>
+      {checked?.refusal === 'ORIGIN_INVALID' && <p>Choose a different access point and compute the route again.</p>}
+      {pinned && !hasRoute && <p><button disabled={busy} onClick={() => {
+        setOriginPoint(pinned.originAccessPointId);
+        setRouteCheck({ key: destination + '/' + pinned.originAccessPointId, id: pinned.id });
+      }}>Use saved route</button></p>}
+    </fieldset>}
+    {pinned && <div><p>{hasRoute ? 'Current route' : 'Previously saved route'} · {points?.find(point => point.id === pinned.originAccessPointId)?.label}</p><RouteSteps route={pinned} /></div>}
+    {withoutRoute && <p>{messageForError(refusal ?? undefined)} You can still send the destination without walking directions.</p>}
     {!ended && <button disabled={busy} onClick={() => void run(async () => {
       const result = await api.GET('/incidents/{incidentId}/occupant-context', { headers, params: { path } });
       if (result.data) setOccupants(result.data);
@@ -193,10 +270,10 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     </div>}
     {!ended && !['reached', 'failed'].includes(incident.status) && (own || !incident.lock) && <form onSubmit={event => {
       event.preventDefault();
-      void run(() => assign());
+      void run(() => assign(label.trim()));
     }}>
       <label>Responder call sign<input value={label} onChange={event => setLabel(event.target.value)} maxLength={40} required /></label>
-      <button disabled={busy || !label.trim() || !incident.location}>Assign responder</button>
+      <button disabled={busy || !label.trim() || !incident.location || (!hasRoute && !withoutRoute)}>{withoutRoute ? 'Assign without directions' : 'Assign responder'}</button>
     </form>}
     {link && <div className="actions">
       <a href={link} rel="noreferrer" target="_blank">Open latest responder link</a>
@@ -205,7 +282,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
       {'share' in navigator && <button onClick={() => void navigator.share({ title: 'Doorstep dispatch', url: link }).catch(() => {})}>Share link</button>}
     </div>}
     {incident.assignments.length > 0 && <ul>{incident.assignments.map(item => <li key={item.id}>
-      {item.responderLabel} · {item.status}{item.outcome ? ' · ' + item.outcome.replaceAll('_', ' ') : ''}
+      {item.responderLabel} · {item.status} · Expires {new Date(item.expiresAt).toLocaleString()}{item.outcome ? ' · ' + item.outcome.replaceAll('_', ' ') : ''}
       {item.outcomePressedAt && <div>Reported at {new Date(item.outcomePressedAt).toLocaleString()}</div>}
       {item.outcomeNote && <div>{item.outcomeNote}</div>}
       {own && !ended && <div className="actions">
@@ -216,16 +293,9 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
           if (result.data) setLink('');
           return result.error?.error.code;
         })}>Revoke</button>}
-        {!['reached', 'failed'].includes(incident.status) && <button disabled={busy} onClick={() => {
-          setLabel(item.responderLabel);
-          void run(async () => {
-            const result = await api.POST('/incidents/{incidentId}/assignments', {
-              headers, params: params(), body: { responderLabel: item.responderLabel, replacesAssignmentId: item.id },
-            });
-            if (result.data?.url) setLink(result.data.url);
-            return result.error?.error.code;
-          });
-        }}>Reissue responder link</button>}
+        {!['reached', 'failed'].includes(incident.status) && <button disabled={busy || (!hasRoute && !withoutRoute)} onClick={() =>
+          void run(() => assign(item.responderLabel, item.id))
+        }>Reissue responder link</button>}
       </div>}
     </li>)}</ul>}
     {own && !ended && <div className="actions">

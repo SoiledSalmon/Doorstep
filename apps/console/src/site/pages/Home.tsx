@@ -177,7 +177,7 @@ function Closing() {
       <Reveal style={{ display: 'grid', gap: 16 }}><h2>Say a code. See the way.</h2><p className="lead muted">The map demo runs in your browser, on an invented settlement. Pick a sample or mistype one on purpose.</p></Reveal>
       <Reveal i={1} style={{ display: 'grid', gap: 20 }}>
         <div style={{ ['--ink' as never]: '#25282b' }}><CodePlate value={code} onChange={setCode} samples={samples} selected={c} /></div>
-        {state === 'ok' ? <div><Link to="/try" className="btn btn--light">Open it on the map<Arrow /></Link></div> : <div><Btn to="/try" light>Open the full demo</Btn></div>}
+        {state === 'ok' && byCode(c) ? <div><Link to={'/try?code=' + encodeURIComponent(c)} className="btn btn--light">Open it on the map<Arrow /></Link></div> : <div><Btn to="/try" light>Open the full demo</Btn></div>}
       </Reveal>
     </div></div></section>
   );

@@ -62,7 +62,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 /* ───────── Page curtain ───────── */
 .curtain { position: fixed; inset: 0; z-index: 100; pointer-events: none; visibility: hidden; }
-.curtain[data-phase='in'], .curtain[data-phase='out'] { visibility: visible; pointer-events: auto; }
+.curtain[data-phase='in'], .curtain[data-phase='out'] { visibility: visible; }
 .curtain__a, .curtain__b { position: absolute; inset: 0; transform: translateY(101%); will-change: transform; }
 .curtain__a { background: var(--orange); }
 .curtain__b { background: var(--charcoal); display: grid; place-items: center; }

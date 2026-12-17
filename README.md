@@ -6,6 +6,8 @@ The integrated app runs on one laptop with Docker Compose. Synthetic fixtures ex
 
 ## Start here
 
+For a click-by-click test, follow the [website, staff console and Android walkthrough](docs/manual-tests/README.md). It includes test accounts, sample codes and known blockers.
+
 1. [Run and test Doorstep](docs/development.md) from a fresh checkout.
 2. [Read the architecture and data flow](docs/architecture.md) to find the implementation and storage boundaries.
 3. [Check the handoff](docs/handoff.md) for verified work, open tasks, decisions and owners.

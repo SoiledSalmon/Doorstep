@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Linking, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as SecureStore from 'expo-secure-store';
@@ -35,23 +35,44 @@ function Doorstep() {
   const [scanning, setScanning] = useState(false);
   const [scannedClaim, setScannedClaim] = useState<string>();
   const [permission, requestPermission] = useCameraPermissions();
+  const checkingAddress = useRef(false);
+  const addressCheck = useRef<AbortController>(undefined);
+  const scanConsumed = useRef(false);
+  const [checking, setChecking] = useState(false);
 
   async function acceptServer(input: string) {
+    if (checkingAddress.current) return;
+    checkingAddress.current = true;
+    setChecking(true);
+    let selected: string | undefined;
+    const controller = new AbortController();
+    addressCheck.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
       const url = new URL(input.trim());
       const claim = url.protocol === 'doorstep:' && url.hostname === 'claim';
       const claimCode = claim ? url.searchParams.get('c') : undefined;
       if (claim && !/^\d{6}$/.test(claimCode ?? '')) throw new Error('Invalid claim');
-      const selected = serverOrigin(claim ? (url.searchParams.get('s') ?? '') : input);
+      selected = serverOrigin(claim ? (url.searchParams.get('s') ?? '') : input);
+      const { data } = await createDoorstepClient(selected).GET('/config', { signal: controller.signal });
+      if (controller.signal.aborted) throw new Error();
+      if (!data || typeof data.testDispatchNumber !== 'string' || !Array.isArray(data.emergencyNumberDenyList)) throw new Error();
       await SecureStore.setItemAsync(savedServerKey, selected);
       setOrigin(selected);
+      setStatus('Connected to Doorstep.');
       if (claimCode) {
         setScannedClaim(claimCode);
         setMode('Resident');
       }
       setScanning(false);
     } catch {
-      setStatus('Enter a valid Doorstep server address.');
+      if (addressCheck.current === controller) setStatus(selected ? 'Could not connect to Doorstep. Check the address and your USB or Wi-Fi connection.' :
+        'Enter a valid Doorstep server address.');
+    } finally {
+      clearTimeout(timeout);
+      addressCheck.current = undefined;
+      checkingAddress.current = false;
+      setChecking(false);
     }
   }
 
@@ -61,6 +82,8 @@ function Doorstep() {
     };
     void Linking.getInitialURL().then(async url => {
       if (url && (url.startsWith('doorstep://server?') || url.startsWith('doorstep://claim?'))) {
+        const saved = await SecureStore.getItemAsync(savedServerKey);
+        if (saved) setOrigin(saved);
         await acceptServer(url);
         return;
       }
@@ -185,6 +208,7 @@ function Doorstep() {
 
   async function openScanner() {
     if (permission?.granted || (await requestPermission()).granted) {
+      scanConsumed.current = false;
       setScanning(true);
     } else {
       setStatus('Camera permission is required to scan. You can enter the address instead.');
@@ -195,16 +219,28 @@ function Doorstep() {
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <Text accessibilityRole="header">Doorstep · {mode}</Text>
       <Text accessibilityLiveRegion="polite">{status}</Text>
+      {checking && <Text>Checking server address…</Text>}
       {pending !== undefined && <Text>{pending} items not synced</Text>}
       <Button title="Mapper" onPress={() => setMode('Mapper')} />
       <Button title="Resident" onPress={() => setMode('Resident')} />
       <TextInput accessibilityLabel="Server address" value={address} onChangeText={setAddress}
         autoCapitalize="none" autoCorrect={false} placeholder="Server address" style={styles.input} />
-      <Button title="Save server address" disabled={busy || !address.trim()} onPress={() => void acceptServer(address)} />
+      <Button title="Save server address" disabled={busy || checking || !address.trim()} onPress={() => void acceptServer(address)} />
       <Button title={scanning ? 'Close scanner' : mode === 'Resident' ? 'Scan server or claim QR' : 'Scan server QR'}
-        onPress={() => scanning ? setScanning(false) : void openScanner()} />
+        onPress={() => {
+          if (!scanning) { void openScanner(); return; }
+          addressCheck.current?.abort();
+          addressCheck.current = undefined;
+          setScanning(false);
+        }} />
       {scanning && <CameraView style={styles.camera} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-        onBarcodeScanned={({ data }) => void acceptServer(data)} />}
+        onBarcodeScanned={({ data }) => {
+          if (scanConsumed.current || checkingAddress.current) return;
+          scanConsumed.current = true;
+          void acceptServer(data);
+        }} />}
+      {scanning && scanConsumed.current && !checking && <Button title="Scan again"
+        onPress={() => { scanConsumed.current = false; setStatus('Point the camera at a Doorstep QR.'); }} />}
       {mode === 'Resident' && origin && !scanning && <ResidentWorkspace key={origin} origin={origin} scannedClaim={scannedClaim} />}
       {mode === 'Mapper' && (enrollment && enrollment.origin === origin ? <View style={styles.form}>
         <Text>Signed in as {enrollment.session.account.username}</Text>

@@ -7,7 +7,7 @@ type Item = components['schemas']['ReviewItem'];
 type Candidate = components['schemas']['DuplicateCandidateDetail'];
 
 const structureName = (structure: components['schemas']['Structure']) =>
-  structure.landmarkName || structure.code || 'Building ' + structure.id.slice(0, 6);
+  structure.landmarkName || structure.code || 'Building ' + structure.id.slice(-8);
 
 export function Review({ origin, token, revision }: { origin: string; token: string; revision: number }) {
   const [lane, setLane] = useState<'clear' | 'duplicate'>('clear');
@@ -127,13 +127,17 @@ export function Review({ origin, token, revision }: { origin: string; token: str
         <button disabled={busy} onClick={() => void action(() => decide('distinct'))}>Keep separate</button>
         <button disabled={busy} onClick={() => void action(() => decide('defer'))}>Defer</button>
       </div>
-      <div className="actions">
-        {[candidate.structureA, candidate.structureB].map(structure => <button key={structure.id} disabled={busy}
-          onClick={() => {
-            if (window.confirm('Merge the two captures and keep ' + structureName(structure) + '?')) {
+      <div className="capture-comparison">
+        {[candidate.structureA, candidate.structureB].map(structure => <article key={structure.id}>
+          <h4>{structureName(structure)}</h4>
+          <p>Record <code>{structure.id}</code></p>
+          <p>{structure.centroid.coordinates.map(value => value.toFixed(5)).join(', ')}</p>
+          <button disabled={busy} onClick={() => {
+            if (window.confirm('Merge the two captures and keep ' + structureName(structure) + ' (' + structure.id + ')?')) {
               void action(() => decide('merge', structure.id));
             }
-          }}>Merge into {structureName(structure)}</button>)}
+          }}>Merge into {structureName(structure)} · {structure.id.slice(-8)}</button>
+        </article>)}
       </div>
     </section>}
     {message && <p role="status">{message}</p>}

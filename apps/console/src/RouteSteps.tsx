@@ -15,14 +15,16 @@ export function RouteSteps({ route }: { route: Route }) {
     const west = Math.min(...lon);
     const south = Math.min(...lat);
     const longitudeScale = Math.cos(south * Math.PI / 180);
+    const spanX = (Math.max(...lon) - west) * longitudeScale;
+    const spanY = Math.max(...lat) - south;
     const padding = 22;
     const scale = Math.min(
-      (view.width - 2 * padding) / Math.max((Math.max(...lon) - west) * longitudeScale, 1e-9),
-      (view.height - 2 * padding) / Math.max(Math.max(...lat) - south, 1e-9),
+      (view.width - 2 * padding) / Math.max(spanX, 1e-9),
+      (view.height - 2 * padding) / Math.max(spanY, 1e-9),
     );
     const xy = (point: number[]) => [
-      padding + (point[0] - west) * longitudeScale * scale,
-      view.height - padding - (point[1] - south) * scale,
+      (view.width - spanX * scale) / 2 + (point[0] - west) * longitudeScale * scale,
+      (view.height + spanY * scale) / 2 - (point[1] - south) * scale,
     ];
     context.clearRect(0, 0, view.width, view.height);
     context.beginPath();

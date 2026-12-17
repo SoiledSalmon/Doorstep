@@ -1911,6 +1911,10 @@ paths:
               properties:
                 responderLabel: { type: string, maxLength: 40, description: "Call sign, e.g. 'Security team 2'. Not a person's name." }
                 replacesAssignmentId: { type: string, format: uuid }
+                expectedRouteId:
+                  type: [string, "null"]
+                  format: uuid
+                  description: The confirmed route, or null for an explicit destination-only handoff.
       responses:
         "201":
           description: Assignment with link
@@ -3791,6 +3795,7 @@ components:
             sosDistanceFromUnitM: { type: [number, "null"] }
             note: { type: [string, "null"] }
             routes: { type: array, description: "Routes pinned to this incident, newest first", items: { $ref: "#/components/schemas/Route" } }
+            routeRefusal: { type: [string, "null"], enum: [OUTSIDE_NETWORK, NO_ROUTE, NO_GRAPH_PUBLISHED, null] }
             assignments: { type: array, items: { $ref: "#/components/schemas/ResponderAssignment" } }
             locationShares: { type: array, items: { $ref: "#/components/schemas/LocationShare" } }
             outcome: { type: [string, "null"], enum: [reached, failed, null] }
