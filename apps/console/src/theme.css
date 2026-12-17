@@ -1,0 +1,16 @@
+:root {
+  --paper: #fbf9f6;
+  --paper-2: #f4f1ec;
+  --grey: #dddcdb;
+  --sand: #edbf9b;
+  --sand-soft: #f8eadc;
+  --orange: #fd7b41;
+  --orange-ink: #b84a17;
+  --charcoal: #3c4044;
+  --ink: #25282b;
+  --slate: #5e6266;
+  --line: rgba(60, 64, 68, 0.14);
+  --line-strong: rgba(60, 64, 68, 0.28);
+  --sans: 'Schibsted Grotesk Variable', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'DM Mono', ui-monospace, Menlo, monospace;
+}

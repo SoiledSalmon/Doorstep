@@ -2151,6 +2151,20 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
+  /public/stats:
+    get:
+      tags: [public]
+      operationId: getPublicStats
+      summary: Read aggregate registry and simulated dispatch counts
+      security: []
+      responses:
+        "200":
+          description: Current counts without registry or incident details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicStats"
+
   /public/reports:
     post:
       tags: [public]
@@ -4064,6 +4078,19 @@ components:
         baseUrl: { type: string, format: uri }
         since: { type: string, format: date-time }
         qrPayload: { type: string, description: "doorstep://server?u=<baseUrl>" }
+
+    PublicStats:
+      type: object
+      required: [structureCount, activeIncidentCount]
+      properties:
+        structureCount:
+          type: integer
+          minimum: 0
+          description: All non-retired structures, including candidates and captures pending review.
+        activeIncidentCount:
+          type: integer
+          minimum: 0
+          description: Incidents awaiting acknowledgement or response, including assigned and en-route incidents. Excludes outcomes, cancellations, and closures.
 
     Health:
       type: object

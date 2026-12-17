@@ -1475,6 +1475,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read aggregate registry and simulated dispatch counts */
+        get: operations["getPublicStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/reports": {
         parameters: {
             query?: never;
@@ -3046,6 +3063,12 @@ export interface components {
             since: string;
             /** @description doorstep://server?u=<baseUrl> */
             qrPayload: string;
+        };
+        PublicStats: {
+            /** @description All non-retired structures, including candidates and captures pending review. */
+            structureCount: number;
+            /** @description Incidents awaiting acknowledgement or response, including assigned and en-route incidents. Excludes outcomes, cancellations, and closures. */
+            activeIncidentCount: number;
         };
         Health: {
             /** @enum {string} */
@@ -5839,6 +5862,26 @@ export interface operations {
             410: components["responses"]["Gone"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getPublicStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current counts without registry or incident details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStats"];
+                };
+            };
         };
     };
     submitPublicReport: {

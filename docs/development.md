@@ -17,7 +17,7 @@ docker compose -p doorstep-check exec -T vault python -m app.seed_loader
 curl -f http://127.0.0.1:18000/health
 ```
 
-Open the console at `http://127.0.0.1:18080/`. The core API is under `/api/v1`; its direct health endpoint is `/health`. Sign in to the local fixture as `reviewer-1`, `dispatcher-1` or `mapper-1` with the synthetic fixture password `changeme`. The `admin` password comes from `SEED_ADMIN_PASSWORD` in your local environment file. Use the same Compose project name with every runtime command. `docker compose -p doorstep-check down` stops the stack and preserves named volumes.
+Open the public website at `http://127.0.0.1:18080/` and the staff console at `http://127.0.0.1:18080/console`. The core API is under `/api/v1`; its direct health endpoint is `/health`. Sign in to the local fixture as `reviewer-1`, `dispatcher-1` or `mapper-1` with the synthetic fixture password `changeme`. The `admin` password comes from `SEED_ADMIN_PASSWORD` in your local environment file. Use the same Compose project name with every runtime command. `docker compose -p doorstep-check down` stops the stack and preserves named volumes.
 
 If Docker Desktop stalls on Windows bind mounts, check the workspace drive is available to Docker. The isolated verification used image contents for service code, then copied fixture files, nginx config and built console files into the containers instead of host bind mounts. The standard Compose file also passed a later fresh Windows startup.
 

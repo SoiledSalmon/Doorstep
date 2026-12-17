@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import os
-from fastapi import APIRouter, FastAPI, Request, Depends, HTTPException, status
+from fastapi import APIRouter, FastAPI, Request, Response, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer
 from fastapi.exceptions import RequestValidationError
@@ -22,7 +22,7 @@ from app.middleware import IdempotencyMiddleware, ConcurrencyLimitMiddleware, Lo
 from app.security import get_current_account, require_admin
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, text
-from app.models import Account, AccountRole, LiveEvent
+from app.models import Account, AccountRole, Incident, IncidentStatus, LiveEvent, Structure, StructureStatus
 
 # Configure structlog
 structlog.configure(
@@ -153,6 +153,21 @@ async def get_client_config():
         "photoAllowedTypes": ["image/jpeg", "image/png", "image/webp"],
         "syncPullPageSize": 100,
     }
+
+
+@api_router.get("/public/stats", tags=["public"])
+async def get_public_stats(response: Response, db: AsyncSession = Depends(get_registry_db)):
+    structures = select(func.count()).select_from(Structure).where(Structure.status != StructureStatus.retired)
+    incidents = select(func.count()).select_from(Incident).where(Incident.status.in_((
+        IncidentStatus.incoming,
+        IncidentStatus.acknowledged,
+        IncidentStatus.assigned,
+        IncidentStatus.en_route,
+    )))
+    result = await db.execute(select(structures.scalar_subquery(), incidents.scalar_subquery()))
+    structure_count, active_incident_count = result.one()
+    response.headers["Cache-Control"] = "no-store"
+    return {"structureCount": structure_count, "activeIncidentCount": active_incident_count}
 
 
 # Auth endpoints
