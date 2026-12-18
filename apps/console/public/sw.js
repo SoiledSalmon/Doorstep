@@ -1,4 +1,4 @@
-const VERSION = 'doorstep-v1'
+const VERSION = 'doorstep-v2'
 const CACHE_NAME = VERSION
 
 self.addEventListener('install', (event) => {

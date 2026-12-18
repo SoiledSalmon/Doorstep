@@ -312,7 +312,9 @@ export function MapCanvas({
                 : <circle cx={cxScreen} cy={cyScreen} r={7} fill={STATUS_FILL[s.status]} stroke={STATUS_STROKE[s.status]} strokeWidth={1.4} />}
               {(s.landmarkName || s.code) && (
                 <text x={cxScreen} y={cyScreen} textAnchor="middle" dominantBaseline="middle"
-                  fontSize={11} fontFamily="var(--mono)" fill="#14171a" pointerEvents="none" fontWeight={600}>
+                  fontSize={11} fontFamily="var(--mono)" fill="#f4f1ec"
+                  stroke="rgba(20, 23, 26, 0.92)" strokeWidth={3.5} paintOrder="stroke"
+                  pointerEvents="none" fontWeight={600}>
                   {s.code ?? ''}
                 </text>
               )}

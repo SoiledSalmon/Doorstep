@@ -4,6 +4,7 @@ import { messageForError } from '@doorstep/shared/errors';
 import type { components } from '@doorstep/shared/api-types';
 import { RouteSteps } from './RouteSteps';
 import { browserPosition } from './LocationSharePage';
+import { StandaloneShell } from './Shell';
 
 type View = components['schemas']['ResponderView'];
 type Body = components['schemas']['ResponderOutcomeInput'];
@@ -221,35 +222,45 @@ export function ResponderPage({ origin, token }: { origin: string; token: string
     await send(intent);
   }
 
-  return <main className="public-page">
-    <span className="public-brand">Doorstep · dispatch</span>
-    <h1>{token.length <= 8 ? 'Job ' + token.toUpperCase() : 'Dispatch job'}</h1>
-    {view && <>
-      <h2>{view.code}{view.unitNumber ? ' · Unit ' + view.unitNumber : ''}</h2>
-      {view.entranceLabel && <p className="muted">{view.entranceLabel}</p>}
-      {view.hasEntrancePhoto && <img className="door-photo" alt="Mapped entrance"
-        src={origin + '/api/v1/public/responder/' + encodeURIComponent(token) + '/entrance-photo'} />}
-      {view.route ? <RouteSteps route={view.route} /> : <p>{messageForError(view.routeUnavailableReason ?? undefined)}</p>}
-      {pending
-        ? <button disabled={busy} onClick={() => void send(pending)}>Retry saved outcome</button>
-        : view.outcomeRecorded
-          ? <p>Recorded {view.outcomeRecorded === 'reached' ? 'reached' : 'could not find'}.</p>
-          : <form onSubmit={event => void record(event)}>
-            <label>Add a photo (optional)<input name="photo" type="file" accept="image/*" /></label>
-            <button type="button" disabled={busy} onClick={() => {
-              setBusy(true);
-              void browserPosition().then(point => { setPosition(point); setMessage('Position captured.'); })
-                .catch(() => setMessage('Position unavailable. You can still submit an outcome.'))
-                .finally(() => setBusy(false));
-            }}>{position ? 'Update position' : 'Include current position'}</button>
-            <label>Note<textarea name="note" maxLength={1000} /></label>
-            <label className="checkbox"><input type="checkbox" name="path_problem" /> Problem with the path</label>
-            <div className="outcome-grid">
-              <button disabled={busy || !storageKey} type="submit" value="reached">Reached</button>
-              <button className="ghost" disabled={busy || !storageKey} type="submit" value="couldnt_find">Could not find</button>
-            </div>
-          </form>}
-    </>}
-    {message && <p role="status">{message}</p>}
-  </main>;
+  return (
+    <StandaloneShell tag="Dispatch" activeHref="/responder">
+      <main className="public-page">
+        <span className="eyebrow">Responder handoff</span>
+        <h1>{token.length <= 8 ? 'Job ' + token.toUpperCase() : 'Dispatch job'}</h1>
+        {view && <>
+          <div className="actions">
+            <span className="stamp">{view.code}</span>
+            {view.unitNumber && <span className="badge">Unit {view.unitNumber}</span>}
+          </div>
+          {view.entranceLabel && <p className="muted" style={{ margin: 0 }}>{view.entranceLabel}</p>}
+          {view.hasEntrancePhoto && <img className="door-photo" alt="Mapped entrance"
+            src={origin + '/api/v1/public/responder/' + encodeURIComponent(token) + '/entrance-photo'} />}
+          {view.route ? <RouteSteps route={view.route} /> : <p className="notice">{messageForError(view.routeUnavailableReason ?? undefined)}</p>}
+          {pending
+            ? <button disabled={busy} onClick={() => void send(pending)}>Retry saved outcome</button>
+            : view.outcomeRecorded
+              ? <p className="notice ok">Recorded {view.outcomeRecorded === 'reached' ? 'reached' : 'could not find'}.</p>
+              : <form onSubmit={event => void record(event)}>
+                <label>Add a photo (optional)<input name="photo" type="file" accept="image/*" /></label>
+                <div className="actions">
+                  <button type="button" className="ghost" disabled={busy} onClick={() => {
+                    setBusy(true);
+                    void browserPosition().then(point => { setPosition(point); setMessage('Position captured.'); })
+                      .catch(() => setMessage('Position unavailable. You can still submit an outcome.'))
+                      .finally(() => setBusy(false));
+                  }}>{position ? 'Update position' : 'Include current position'}</button>
+                  {position && <span className="badge confirmed">Position ready</span>}
+                </div>
+                <label>Note<textarea name="note" maxLength={1000} /></label>
+                <label className="checkbox"><input type="checkbox" name="path_problem" /> Problem with the path</label>
+                <div className="outcome-grid">
+                  <button disabled={busy || !storageKey} type="submit" value="reached">Reached</button>
+                  <button className="ghost" disabled={busy || !storageKey} type="submit" value="couldnt_find">Could not find</button>
+                </div>
+              </form>}
+        </>}
+        {message && <p className="notice" role="status">{message}</p>}
+      </main>
+    </StandaloneShell>
+  );
 }

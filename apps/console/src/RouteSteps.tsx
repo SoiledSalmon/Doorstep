@@ -42,11 +42,12 @@ export function RouteSteps({ route }: { route: Route }) {
 
   return <>
     <p className="route-summary">
-      <strong>{Math.round(route.distanceM)} m</strong> · about {Math.max(1, Math.round(route.distanceM / 75))} min walk
+      <strong>{Math.round(route.distanceM)} m</strong>
+      <span className="muted">· about {Math.max(1, Math.round(route.distanceM / 75))} min walk</span>
     </p>
-    {route.approximate && <p>Approximate destination. An entrance has yet to be mapped.</p>}
+    {route.approximate && <p className="notice">Approximate destination. An entrance has yet to be mapped.</p>}
     <canvas ref={canvas} width={480} height={220} className="route-preview"
       role="img" aria-label="Recorded walking path with the start in green and the destination in orange" />
-    <ol>{route.steps.map((step, index) => <li key={index}>{step.instruction}</li>)}</ol>
+    <ol className="steplist">{route.steps.map((step, index) => <li key={index}>{step.instruction}</li>)}</ol>
   </>;
 }

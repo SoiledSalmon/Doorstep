@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { StandaloneShell } from './Shell';
 
 export function ResponderLanding() {
   const [link, setLink] = useState('');
@@ -15,20 +16,23 @@ export function ResponderLanding() {
   }
 
   return (
-    <main className="public-page">
-      <h1>Responder</h1>
-      <p>Each job has its own private link, sent to you by the dispatch desk. Open that link to see the building, the door photo and the walking directions.</p>
-      <form onSubmit={open}>
-        <label>Your job link
-          <input value={link} onChange={event => { setLink(event.target.value); setError(''); }}
-            placeholder="https://…/responder/…" autoComplete="off" />
-        </label>
-        <div className="actions">
-          <button type="submit">Open job</button>
-        </div>
-        {error && <p className="small" role="status">{error}</p>}
-      </form>
-      <p className="small muted">Links expire, and can be cancelled by the dispatcher at any time.</p>
-    </main>
+    <StandaloneShell tag="Responder" activeHref="/responder">
+      <main className="public-page">
+        <span className="eyebrow">Field dispatch handoff</span>
+        <h1>Responder</h1>
+        <p className="muted">Each job has its own private link, sent to you by the dispatch desk. Open that link to see the building, the door photo and the walking directions.</p>
+        <form onSubmit={open}>
+          <label>Your job link or code
+            <input value={link} onChange={event => { setLink(event.target.value); setError(''); }}
+              placeholder="https://…/responder/… or X26MVV" autoComplete="off" />
+          </label>
+          <div className="actions">
+            <button type="submit">Open job</button>
+          </div>
+          {error && <p className="notice bad" role="status">{error}</p>}
+        </form>
+        <p className="small muted" style={{ marginBottom: 0 }}>Links expire, and can be cancelled by the dispatcher at any time. <a href="/">Back to website</a></p>
+      </main>
+    </StandaloneShell>
   );
 }

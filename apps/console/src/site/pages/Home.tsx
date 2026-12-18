@@ -10,6 +10,7 @@ import { Link } from '../router';
 import { coded, byCode, ROUTES } from '../lib/world';
 import { inspect, spoken } from '../lib/code';
 import { Arrow } from '../components/Icons';
+import { SURFACES } from '../site.config';
 
 const samples = coded.slice(0, 3).map(b => b.code!);
 
@@ -39,6 +40,35 @@ function Hero() {
             <div className="mapchip mapchip--br" key={`b${b.id}`} data-pop><b className="num">{r.metres} m</b><span>about {r.minutes} min on foot</span></div></>}
           {!b && <div className="mapchip mapchip--br"><span>{state === 'ok' ? 'Valid code, no such door in this demo' : 'Waiting for a valid code'}</span></div>}
         </div>
+      </div>
+    </div></section>
+  );
+}
+
+function Surfaces() {
+  return (
+    <section className="section section--tight" aria-labelledby="surfaces-heading"><div className="wrap">
+      <Reveal className="sec-head sec-head--split">
+        <div style={{ display: 'grid', gap: 16 }}>
+          <span className="eyebrow">Live applications</span>
+          <h2 id="surfaces-heading">Open every part of Doorstep.</h2>
+        </div>
+        <p className="lead muted">Jump straight from the public website into the staff console, resident SOS form, responder handoff, or location problem report.</p>
+      </Reveal>
+      <div className="surfaces">
+        {SURFACES.map((surface, i) => (
+          <Reveal key={surface.href} i={i} className="surface-card-wrap">
+            <a className="surface-card" href={surface.href}>
+              <div className="surface-card__top">
+                <span className="surface-card__role">{surface.role}</span>
+                <span className="surface-card__path mono">{surface.href}</span>
+              </div>
+              <h3>{surface.title}</h3>
+              <p className="muted">{surface.description}</p>
+              <span className="surface-card__cta">{surface.cta} <Arrow /></span>
+            </a>
+          </Reveal>
+        ))}
       </div>
     </div></section>
   );
@@ -183,4 +213,4 @@ function Closing() {
   );
 }
 
-export default function Home() { return <div className="page"><Hero /><Problem /><Steps /><Loop /><Privacy /><Stats /><Closing /></div>; }
+export default function Home() { return <div className="page"><Hero /><Surfaces /><Problem /><Steps /><Loop /><Privacy /><Stats /><Closing /></div>; }

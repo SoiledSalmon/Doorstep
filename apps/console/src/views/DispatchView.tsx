@@ -132,43 +132,54 @@ export function DispatchView({ origin, token, accountId, revision, onChanged }: 
   );
 
   return (
-    <div className="split">
-      <div className="card">
-        <div className="card-head">
-          <h2>Dispatch queue</h2>
-          <button disabled={loading} onClick={() => void newCall()}>New call</button>
-        </div>
-        {message && <p className="notice bad" role="status">{message}</p>}
-        {loading && !rows.length && <p className="muted small">Loading requests…</p>}
-        {!loading && !rows.length && <div className="empty">No requests yet. Residents can ask for help at <span className="mono">/request</span>.</div>}
-
-        {requests.length > 0 && (
-          <>
-            <h3 style={{ margin: '.4rem 0 .5rem' }}>Requests from residents</h3>
-            <ul className="list">{requests.map(renderRow)}</ul>
-          </>
-        )}
-
-        {calls.length > 0 && (
-          <>
-            <h3 style={{ margin: '1.1rem 0 .5rem' }}>{requests.length ? 'Dispatch calls' : 'Requests'}</h3>
-            <ul className="list">{calls.map(renderRow)}</ul>
-          </>
-        )}
-
-        {cursor && <button className="ghost sm" disabled={loading} onClick={() => void load(cursor)}>Load older</button>}
-        <p className="muted small" style={{ marginTop: '.8rem', marginBottom: 0 }}>
-          {active.length} open · {requests.length} from residents · {rows.length} shown
-        </p>
+    <div className="stack">
+      <div className="stat-row">
+        <div className="stat accent"><div className="n">{active.length}</div><div className="k">Active requests</div></div>
+        <div className="stat"><div className="n">{requests.length}</div><div className="k">From residents</div></div>
+        <div className="stat"><div className="n">{calls.length}</div><div className="k">Dispatch calls</div></div>
+        <div className="stat"><div className="n">{rows.length}</div><div className="k">Loaded in queue</div></div>
       </div>
 
-      <div className="card">
-        {selected
-          ? <DispatchDetail key={selected} origin={origin} token={token} accountId={accountId}
-              incidentId={selected} revision={revision}
-              onChanged={() => { void load(); onChanged(); }}
-              onDeleted={() => { setSelected(undefined); setRows(previous => previous.filter(row => row.id !== selected)); onChanged(); }} />
-          : <div className="empty">Select a request on the left to locate it, send a team, and record the outcome.</div>}
+      <div className="split">
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <span className="eyebrow">Live queue</span>
+              <h2 style={{ marginTop: '.25rem', marginBottom: 0 }}>Dispatch queue</h2>
+            </div>
+            <button disabled={loading} onClick={() => void newCall()}>New call</button>
+          </div>
+          {message && <p className="notice bad" role="status">{message}</p>}
+          {loading && !rows.length && <p className="muted small">Loading requests…</p>}
+          {!loading && !rows.length && <div className="empty">No requests yet. Residents can ask for help at <a href="/request" className="mono">/request</a>.</div>}
+
+          {requests.length > 0 && (
+            <>
+              <h3 style={{ margin: '.4rem 0 .5rem' }}>Requests from residents</h3>
+              <ul className="list">{requests.map(renderRow)}</ul>
+            </>
+          )}
+
+          {calls.length > 0 && (
+            <>
+              <h3 style={{ margin: '1.1rem 0 .5rem' }}>{requests.length ? 'Dispatch calls' : 'Requests'}</h3>
+              <ul className="list">{calls.map(renderRow)}</ul>
+            </>
+          )}
+
+          {cursor && <div className="actions" style={{ marginTop: '.9rem' }}>
+            <button className="ghost sm" disabled={loading} onClick={() => void load(cursor)}>Load older</button>
+          </div>}
+        </div>
+
+        <div className="card">
+          {selected
+            ? <DispatchDetail key={selected} origin={origin} token={token} accountId={accountId}
+                incidentId={selected} revision={revision}
+                onChanged={() => { void load(); onChanged(); }}
+                onDeleted={() => { setSelected(undefined); setRows(previous => previous.filter(row => row.id !== selected)); onChanged(); }} />
+            : <div className="empty">Select a request on the left to locate it, send a team, and record the outcome.</div>}
+        </div>
       </div>
     </div>
   );

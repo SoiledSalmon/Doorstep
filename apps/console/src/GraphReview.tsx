@@ -139,70 +139,178 @@ export function GraphReview({ origin, token, revision }: { origin: string; token
   }
 
   return (
-    <section aria-label="Walking graph">
-      <h2>Walking graph</h2>
-      <p className="muted small">
-        Routes are built from the walks mappers record. Build a version, check it, then publish it;
-        responders get directions from the published version.
-      </p>
-      <label>Zone
-        <select value={zoneId} disabled={busy} onChange={event => {
-          setZoneId(event.target.value);
-          setStatus(undefined);
-          setVersions([]);
-          setVersionId('');
-          clearInspection();
-        }}>
-          <option value="" disabled>Choose a zone</option>
-          {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
-        </select>
-      </label>
-      {status && <p>{status.published ? 'Published version ' + status.published.number : 'Nothing published yet'} · {status.newTracesSinceLastBuild} new {status.newTracesSinceLastBuild === 1 ? 'walk' : 'walks'}</p>}
-      <button disabled={busy || !zoneId || status?.buildInProgress} onClick={() => void action(() => build('build'))}>Build from walks</button>
-      {versions.length > 0 && <label>Version
-        <select value={versionId} disabled={busy} onChange={event => {
-          setVersionId(event.target.value);
-          clearInspection();
-        }}>
-          {versions.map(item => <option key={item.id} value={item.id}>Version {item.number} · {item.status}</option>)}
-        </select>
-      </label>}
-      {version?.failureReason && <p role="alert">{version.failureReason}</p>}
-      {version?.status === 'published' && <button disabled={busy} onClick={() => void action(() => build('copy'))}>Edit a copy</button>}
-      {version?.status === 'draft' && <>
-        <button disabled={busy || !edges.length} onClick={() => void action(() => publish([]))}>Publish draft</button>
-        {confirmation.length > 0 && <div role="alert">
-          <p>Publishing would disconnect {confirmation.length} entrances.</p>
-          <ul>{confirmation.map(id => <li key={id}>{id}</li>)}</ul>
-          <button disabled={busy} onClick={() => void action(() => publish(confirmation))}>Confirm publication</button>
-          <button disabled={busy} onClick={() => setConfirmation([])}>Keep draft</button>
-        </div>}
-      </>}
-      {edges.length > 0 && <details>
-        <summary>{edges.length} edges</summary>
-        <ul>{edges.map(edge => <li key={edge.id}>
-          {version?.status === 'draft' ? <label>
-            <input type="checkbox" checked={selected.includes(edge.id)} onChange={event => {
-              const checked = event.currentTarget.checked;
-              setSelected(values => checked ? [...values, edge.id] : values.filter(id => id !== edge.id));
-            }} />
-            Edge {edge.id}
-          </label> : 'Edge ' + edge.id}
-          {' · '}{Math.round(edge.properties.lengthM)} m · {edge.properties.supportCount} supporting walks
-        </li>)}</ul>
-        {!!selected.length && <>
-          <label>Removal reason<input value={reason} maxLength={300} onChange={event => setReason(event.target.value)} /></label>
-          <button disabled={busy || !reason.trim()} onClick={() => void action(removeEdges)}>Remove {selected.length} selected</button>
-        </>}
-      </details>}
-      {snaps.length > 0 && <details>
-        <summary>{snaps.filter(item => item.routable).length} of {snaps.length} targets connected</summary>
-        <ul>{snaps.map(item => <li key={item.targetId}>
-          {item.targetType.replace('_', ' ')} {item.targetId} · {item.routable ? 'routable' : 'unroutable'}
-          {item.distanceM === null ? '' : ' · ' + Math.round(item.distanceM) + ' m'}
-        </li>)}</ul>
-      </details>}
-      {message && <p role="status">{message}</p>}
+    <section className="stack" aria-label="Walking graph">
+      <div className="card">
+        <div className="card-head">
+          <div>
+            <span className="eyebrow">Route network</span>
+            <h2 style={{ marginTop: '.3rem', marginBottom: '.2rem' }}>Walking graph</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              Routes are built from the walks mappers record. Build a version, check it, then publish it;
+              responders get directions from the published version.
+            </p>
+          </div>
+          {status && (
+            <span className={`badge ${status.published ? 'confirmed' : 'pending'}`}>
+              {status.published ? `Published v${status.published.number}` : 'Not published'}
+            </span>
+          )}
+        </div>
+
+        <div className="stat-row" style={{ marginBottom: '1rem' }}>
+          <div className="stat">
+            <div className="n">{status?.published ? `v${status.published.number}` : '—'}</div>
+            <div className="k">Published version</div>
+          </div>
+          <div className="stat accent">
+            <div className="n">{status?.newTracesSinceLastBuild ?? '—'}</div>
+            <div className="k">New walks since build</div>
+          </div>
+          <div className="stat">
+            <div className="n">{edges.length}</div>
+            <div className="k">Edges in view</div>
+          </div>
+          <div className="stat">
+            <div className="n">{snaps.length ? `${snaps.filter(item => item.routable).length}/${snaps.length}` : '—'}</div>
+            <div className="k">Targets connected</div>
+          </div>
+        </div>
+
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <label style={{ flex: '1 1 14rem', maxWidth: '24rem' }}>Zone
+            <select value={zoneId} disabled={busy} onChange={event => {
+              setZoneId(event.target.value);
+              setStatus(undefined);
+              setVersions([]);
+              setVersionId('');
+              clearInspection();
+            }}>
+              <option value="" disabled>Choose a zone</option>
+              {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+            </select>
+          </label>
+          {versions.length > 0 && (
+            <label style={{ flex: '1 1 14rem', maxWidth: '22rem' }}>Version
+              <select value={versionId} disabled={busy} onChange={event => {
+                setVersionId(event.target.value);
+                clearInspection();
+              }}>
+                {versions.map(item => <option key={item.id} value={item.id}>Version {item.number} · {item.status}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <div className="actions" style={{ marginTop: '1rem' }}>
+          <button disabled={busy || !zoneId || status?.buildInProgress} onClick={() => void action(() => build('build'))}>
+            {status?.buildInProgress ? 'Building…' : 'Build from walks'}
+          </button>
+          {version?.status === 'published' && (
+            <button className="ghost" disabled={busy} onClick={() => void action(() => build('copy'))}>Edit a copy</button>
+          )}
+          {version?.status === 'draft' && (
+            <button className="soft" disabled={busy || !edges.length} onClick={() => void action(() => publish([]))}>
+              Publish draft
+            </button>
+          )}
+        </div>
+
+        {version?.failureReason && <p className="notice bad" role="alert" style={{ marginTop: '.9rem' }}>{version.failureReason}</p>}
+        {confirmation.length > 0 && (
+          <div className="notice bad" role="alert" style={{ marginTop: '.9rem' }}>
+            <p style={{ marginBottom: '.5rem' }}>Publishing would disconnect {confirmation.length} entrances:</p>
+            <ul className="list" style={{ marginBottom: '.75rem' }}>
+              {confirmation.map(id => <li key={id} className="mono small">{id}</li>)}
+            </ul>
+            <div className="actions">
+              <button disabled={busy} onClick={() => void action(() => publish(confirmation))}>Confirm publication</button>
+              <button className="ghost sm" disabled={busy} onClick={() => setConfirmation([])}>Keep draft</button>
+            </div>
+          </div>
+        )}
+        {message && <p className="notice" role="status" style={{ marginTop: '.9rem' }}>{message}</p>}
+      </div>
+
+      {(edges.length > 0 || snaps.length > 0) && (
+        <div className="split">
+          {edges.length > 0 && (
+            <div className="card">
+              <div className="card-head">
+                <h3>Walking segments</h3>
+                <span className="badge">{edges.length} edges</span>
+              </div>
+              <details className="disclosure" open>
+                <summary>{edges.length} edges</summary>
+                <ul className="list" style={{ marginTop: '.75rem', maxHeight: '24rem', overflowY: 'auto' }}>
+                  {edges.map(edge => (
+                    <li key={edge.id}>
+                      <div className="unit-row">
+                        {version?.status === 'draft' ? (
+                          <label style={{ margin: 0 }}>
+                            <input type="checkbox" checked={selected.includes(edge.id)} onChange={event => {
+                              const checked = event.currentTarget.checked;
+                              setSelected(values => checked ? [...values, edge.id] : values.filter(id => id !== edge.id));
+                            }} />
+                            <span className="mono small">Edge {edge.id}</span>
+                          </label>
+                        ) : (
+                          <span className="mono small">Edge {edge.id}</span>
+                        )}
+                        <span className="meta mono">{Math.round(edge.properties.lengthM)} m · {edge.properties.supportCount} walks</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {!!selected.length && (
+                  <div className="detail-block" style={{ marginTop: '.9rem' }}>
+                    <label>Removal reason
+                      <input value={reason} maxLength={300} placeholder="Why remove these edges?"
+                        onChange={event => setReason(event.target.value)} />
+                    </label>
+                    <div className="actions">
+                      <button className="danger" disabled={busy || !reason.trim()} onClick={() => void action(removeEdges)}>
+                        Remove {selected.length} selected
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </details>
+            </div>
+          )}
+
+          {snaps.length > 0 && (
+            <div className="card">
+              <div className="card-head">
+                <h3>Connected targets</h3>
+                <span className="badge confirmed">
+                  {snaps.filter(item => item.routable).length} of {snaps.length} routable
+                </span>
+              </div>
+              <details className="disclosure" open>
+                <summary>{snaps.filter(item => item.routable).length} of {snaps.length} targets connected</summary>
+                <ul className="list" style={{ marginTop: '.75rem', maxHeight: '24rem', overflowY: 'auto' }}>
+                  {snaps.map(item => (
+                    <li key={item.targetId}>
+                      <div className="unit-row">
+                        <div>
+                          <div className="title">{item.targetType.replace('_', ' ')}</div>
+                          <div className="meta mono">{item.targetId}</div>
+                        </div>
+                        <div className="actions">
+                          {item.distanceM !== null && <span className="meta mono">{Math.round(item.distanceM)} m</span>}
+                          <span className={`badge ${item.routable ? 'confirmed' : 'pending'}`}>
+                            {item.routable ? 'routable' : 'unroutable'}
+                          </span>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
