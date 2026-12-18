@@ -60,6 +60,32 @@ def main():
     _, zones = call("GET", "/zones", token=dispatcher)
     _, structures = call("GET", f"/structures?zoneId={zones[0]['id']}&limit=5", token=dispatcher)
     structure = next(item for item in structures["data"] if item.get("code"))
+    request = {"name": "Location check", "phone": "+919000000004"}
+    lon, lat = structure["centroid"]["coordinates"]
+    fix = {"lon": lon, "lat": lat, "accuracyM": 8, "capturedAt": "2026-12-18T00:00:00Z"}
+    for fields in ({"buildingCode": structure["code"]}, {"position": fix}, {"buildingCode": "invalid"}):
+        status, job = call("POST", "/public/requests", {**request, **fields}, idem=True)
+        assert status == 201
+        path = "/incidents/" + job["incidentId"]
+        try:
+            _, detail = call("GET", path, token=dispatcher)
+            if fields.get("buildingCode") == structure["code"]:
+                assert detail["location"] and detail["location"]["structureId"] == structure["id"]
+                _, listing = call("GET", "/incidents", token=dispatcher)
+                assert next(r for r in listing["data"] if r["id"] == job["incidentId"])["code"] == structure["code"]
+            else:
+                assert not detail["location"]
+            if "position" in fields:
+                assert detail["requestPosition"]["lat"] == lat
+                _, hits = call("GET", f"/structures?nearLat={lat}&nearLon={lon}&radiusM=100&status=confirmed&limit=1", token=dispatcher)
+                nearest = hits["data"][0]
+                assert nearest["distanceM"] < 1
+                call("POST", path + "/lock", {"takeover": False}, dispatcher, idem=True)
+                status, confirmed = call("POST", path + "/location",
+                                         {"method": "search", "structureId": nearest["id"]}, dispatcher, idem=True)
+                assert status == 200 and confirmed["location"]["structureId"] == nearest["id"]
+        finally:
+            call("DELETE", path, token=dispatcher, idem=True)
     call("POST", f"/incidents/{incident_id}/lock", {"takeover": False}, dispatcher, idem=True)
     status, located = call("POST", f"/incidents/{incident_id}/location",
                            {"method": "code", "structureId": structure["id"]}, dispatcher, idem=True)

@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.code_module import normalize_code
 from app.config import settings
 from app.database import get_registry_db
 from app.errors import error_response
@@ -22,7 +23,7 @@ from app.incidents import LOCK_TTL_SECONDS, incident_summary, position_distance
 from app.live import append_event
 from app.models import (Account, AccountRole, AuditLog, Entrance, Incident, IncidentStatus, IncidentTimeline,
                         LocationShareToken, Photo, ResponderOutcome, ResponderOutcomeRecord, ResponderToken, Structure, Task,
-                        TaskPriority, Unit)
+                        RetiredCode, StructureStatus, TaskPriority, Unit)
 from app.photos import MAX_PHOTO_SIZE, store_declared_jpeg
 from app.public_address import current_address
 from app.residents import Fix
@@ -245,7 +246,8 @@ async def details(db, incident):
     raw_position = incident.sos_device_position or {}
     distance = position_distance(incident, entrance, structure)
     return {**incident_summary(incident, unit, structure, utc_now(), entrance), "note": incident.dispatch_note,
-            "sosPosition": raw_position if "lon" in raw_position else None,
+            "sosPosition": raw_position if incident.source == "sos" and "lon" in raw_position else None,
+            "requestPosition": raw_position if incident.source == "resident" and "lon" in raw_position else None,
             "sosDistanceFromUnitM": round(distance, 1) if distance is not None else None,
             "location": {key: value for key, value in location.items() if key != "routeRequest"} if location else None, "routes": [incident.pinned_route] if incident.pinned_route else [],
             "assignments": [assignment_data(token, incident, await outcome_for(db, token.id)) for token in tokens],
@@ -462,7 +464,29 @@ async def valid_link(db, secret, *, mutate=False):
     return token, incident, None
 
 
+async def request_location(db, raw):
+    code, number, error = normalize_code(raw)
+    if error:
+        return None
+    structure = await db.scalar(select(Structure).where(
+        Structure.code == code, Structure.status == StructureStatus.confirmed,
+        ~select(RetiredCode).where(RetiredCode.code == code).exists()))
+    if not structure:
+        return None
+    unit = None
+    if number is not None:
+        unit = await db.scalar(select(Unit).where(Unit.structure_id == structure.id,
+                                                 Unit.number == number, Unit.status == "active"))
+        if not unit:
+            return None
+    entrance = await selected_entrance(db, unit, structure)
+    return {"method": "code", "structureId": str(structure.id), "unitId": str(unit.id) if unit else None,
+            "entranceId": str(entrance.id) if entrance else None, "locatedAt": utc_now().isoformat(),
+            "point": entrance.location if entrance else structure.centroid}
+
+
 class ResidentRequest(BaseModel):
+    buildingCode: str | None = Field(default=None, max_length=40)
     name: str = Field(min_length=1, max_length=80)
     phone: str = Field(min_length=6, max_length=20)
     kind: Literal["medical", "fire", "security", "other"] = "other"
@@ -477,11 +501,14 @@ async def public_request(body: ResidentRequest, intent: Intent, request: Request
     note = f"Resident request · {body.kind} · {body.name} · {body.phone}"
     if body.note:
         note += f" · {body.note}"
-    if body.position:
-        note += f" · at {body.position.lat:.5f},{body.position.lon:.5f} (±{body.position.accuracyM:.0f} m)"
+    location = await request_location(db, body.buildingCode) if body.buildingCode else None
+    if body.buildingCode and not location:
+        note += f" - Unverified building code: {body.buildingCode}"
     client_id = uuid5(UUID(int=0), f"resident-request:{intent}")
     incident = await db.scalar(
         insert(Incident).values(client_id=client_id, source="resident", dispatch_note=note[:1000],
+                                resolved_location=location, unit_id=location and location["unitId"],
+                                sos_device_position=body.position.model_dump(mode="json") if body.position else None,
                                 public_code=await unique_job_code(db))
         .on_conflict_do_nothing(index_elements=[Incident.client_id]).returning(Incident))
     if incident is None:

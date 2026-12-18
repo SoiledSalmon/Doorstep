@@ -3747,7 +3747,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         number: { type: integer, description: "Human-facing incident number" }
-        source: { type: string, enum: [sos, call, manual] }
+        source: { type: string, enum: [sos, call, manual, resident] }
         status: { $ref: "#/components/schemas/IncidentStatus" }
         acknowledged: { type: boolean }
         acknowledgedAt: { type: [string, "null"], format: date-time }
@@ -3787,6 +3787,7 @@ components:
                 entranceId: { type: [string, "null"], format: uuid }
                 point: { $ref: "#/components/schemas/Point" }
                 locatedAt: { type: string, format: date-time }
+            requestPosition: { oneOf: [{ $ref: "#/components/schemas/Fix" }, { type: "null" }] }
             sosPosition: { oneOf: [{ $ref: "#/components/schemas/Fix" }, { type: "null" }] }
             sosDistanceFromUnitM: { type: [number, "null"] }
             note: { type: [string, "null"] }

@@ -2733,7 +2733,7 @@ export interface components {
             /** @description Human-facing incident number */
             number?: number;
             /** @enum {string} */
-            source: "sos" | "call" | "manual";
+            source: "sos" | "call" | "manual" | "resident";
             status: components["schemas"]["IncidentStatus"];
             acknowledged: boolean;
             /** Format: date-time */
@@ -2772,6 +2772,7 @@ export interface components {
                 /** Format: date-time */
                 locatedAt?: string;
             } | null;
+            requestPosition?: components["schemas"]["Fix"] | null;
             sosPosition?: components["schemas"]["Fix"] | null;
             sosDistanceFromUnitM?: number | null;
             note?: string | null;

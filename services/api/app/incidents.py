@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import uuid
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import UUID, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import RegistrySessionLocal, get_registry_db
@@ -74,7 +74,8 @@ async def list_incidents(
         & (Incident.status == IncidentStatus.incoming), 0
     ), else_=1)
     query = (select(Incident, Unit, Structure, Entrance, priority).outerjoin(Unit, Incident.unit_id == Unit.id)
-             .outerjoin(Structure, Unit.structure_id == Structure.id).outerjoin(Entrance, Unit.entrance_id == Entrance.id))
+             .outerjoin(Structure, func.coalesce(
+                 Incident.resolved_location["structureId"].astext.cast(UUID), Unit.structure_id) == Structure.id).outerjoin(Entrance, Unit.entrance_id == Entrance.id))
     query = query.where(Incident.deleted_at.is_(None))
     if status:
         requested = set(status.split(","))
