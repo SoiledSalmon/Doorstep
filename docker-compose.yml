@@ -73,6 +73,7 @@ services:
       - ./services/api/app:/app/app:ro
       - ./fixtures/emergency-numbers.json:/app/fixtures/emergency-numbers.json:ro
       - ./fixtures/seed/registry.json:/app/fixtures/seed/registry.json:ro
+      - ./fixtures/seed/rvce.json:/app/fixtures/seed/rvce.json:ro
     depends_on:
       registry-db:
         condition: service_healthy

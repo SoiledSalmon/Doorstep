@@ -10,6 +10,7 @@ type Structure = components['schemas']['Structure'];
 type StructureDetail = components['schemas']['StructureDetail'];
 type AccessPoint = components['schemas']['AccessPoint'];
 type EdgeFeature = components['schemas']['GraphEdgeCollection']['features'][number];
+const CAMPUS_NAME = 'RVCE campus';
 
 const FILTERS: { id: MapFilter; label: string }[] = [
   { id: 'all', label: 'All buildings' },
@@ -48,13 +49,13 @@ export function SettlementView({ origin, token, onChanged, onOpenStructure }: {
     const signal = controller.signal;
     api.GET('/zones', { headers, signal }).then(async ({ data }) => {
       if (signal.aborted || !data?.length) return;
-      // Open on an area that already has a published walking network, if one exists.
-      const published = await Promise.all(data.map(zone =>
+      const campus = data.find(zone => zone.name === CAMPUS_NAME);
+      const published = campus ? [] : await Promise.all(data.map(zone =>
         api.GET('/graph/status', { headers, signal, params: { query: { zoneId: zone.id } } })
           .then(result => result.data?.published ? zone.id : null)
           .catch(() => null)));
       if (signal.aborted) return;
-      const preferred = published.find(Boolean) ?? data[0].id;
+      const preferred = campus?.id ?? published.find(Boolean) ?? data[0].id;
       setZones(data);
       setZoneId(previous => data.some(z => z.id === previous) ? previous : preferred);
     }).catch(() => { if (!signal.aborted) setMessage('Could not load zones.'); });
@@ -190,6 +191,11 @@ export function SettlementView({ origin, token, onChanged, onOpenStructure }: {
             accessPoints={accessPoints} edges={edges} selectedId={selected?.id}
             onSelect={setSelected} filter={filter} />
           <div className="map-legend">
+            {zones.some(zone => zone.id === zoneId && zone.name === CAMPUS_NAME) && (
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+                © OpenStreetMap contributors
+              </a>
+            )}
             <span className="legend-item"><span className="swatch" style={{ background: 'rgba(111,191,139,.55)', borderColor: '#6fbf8b' }} />On the map</span>
             <span className="legend-item"><span className="swatch" style={{ background: 'rgba(230,180,80,.55)', borderColor: '#e6b450' }} />Awaiting approval</span>
             <span className="legend-item"><span className="swatch" style={{ background: 'rgba(237,191,155,.45)', borderColor: '#edbf9b' }} />Suggestion</span>

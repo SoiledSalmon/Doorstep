@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from sqlalchemy import select, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,10 +26,38 @@ from app.models import (
     LiveEvent, IdempotencyKey,
 )
 from app.security import hash_password
+from app.graph import recompute_snaps
+from app.walk_graph import build_trace_graph
 
 
 def uid(n: int) -> str:
     return f"00000000-0000-4000-8000-{n:012d}"
+
+
+async def seed_campus_graph(db, campus):
+    zone = campus["zones"][0]
+    zone_id = uuid.UUID(zone["id"])
+    # Recreate the importer's synthetic one-second fixes from the sampled OSM paths.
+    start = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+    traces = []
+    for row in campus["traces"]:
+        points = row["points"]
+        fixes = [{"lon": lon, "lat": lat, "accuracyM": 5,
+                  "capturedAt": (start + timedelta(seconds=i)).isoformat()}
+                 for i, (lon, lat) in enumerate(points)]
+        traces.append(Trace(id=uuid.UUID(row["id"]), zone_id=zone_id, fixes=fixes,
+                            geometry={"type": "LineString", "coordinates": points},
+                            started_at=start, ended_at=start + timedelta(seconds=len(points) - 1)))
+    db.add_all(traces)
+    await db.flush()
+    nodes, edges, metrics = build_trace_graph(traces, zone["boundary"])
+    graph = GraphVersion(zone_id=zone_id, version_number=1, status="published",
+                         published_at=datetime.now(timezone.utc), trace_count=len(traces),
+                         nodes=nodes, edges=edges, metrics=metrics)
+    await recompute_snaps(db, graph)
+    if not graph.metrics["routableEntrances"]:
+        raise ValueError("RVCE seed has no reachable entrances")
+    db.add(graph)
 
 
 async def load_seed(include_field_capture: bool = False):
@@ -51,6 +79,9 @@ async def load_seed(include_field_capture: bool = False):
 
         with open(registry_file) as f:
             registry_data = json.load(f)
+        campus = json.loads((seed_dir / "rvce.json").read_bytes())
+        for key in ("zones", "accessPoints", "structures", "entrances"):
+            registry_data[key].extend(campus[key])
 
         print("Loading zones...")
         for zone_data in registry_data.get("zones", []):
@@ -239,6 +270,7 @@ async def load_seed(include_field_capture: bool = False):
             )
             db.add(gv)
 
+        await seed_campus_graph(db, campus)
         await db.commit()
         print("Seed data loaded successfully!")
 

@@ -111,19 +111,24 @@ build. `/sw.js` is served uncached and must never fall through to `index.html`.
 
 ## The RVCE campus area
 
-A third zone, **RVCE campus**, is imported from OpenStreetMap (`scripts/rvce-import.py`): the real
-footprints of 55 buildings, a primary entrance on each of the 43 that sit beside a path, the five
-campus gates as access points, and 143 walking traces taken from OSM footways and campus roads.
+Settlement opens on **RVCE campus**. The standard API seed loads
+`fixtures/seed/rvce.json` without a network request. This snapshot contains
+55 buildings, 43 estimated entrances, five gates and 143 simulated walking
+traces from footways and roads. The published graph reaches 42 of 43 entrances.
+These are demo routes and have not been verified on site.
 
-The imported graph publishes 669 edges over 651 nodes in three components, with 42 of 43 doors
-reachable from a gate. Codes are issued in the `RV-` series, e.g. `RV-5QQG-5` for the AIML Block.
+Map data copyright [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
+The snapshot was prepared with `scripts/rvce-import.py` on 18 December 2026.
 
-Re-run it with `python3 scripts/rvce-import.py` for a fresh area, `--traces-only` to feed new
-walking evidence into an existing one, or `--dry-run` to see the selection without writing.
+For an older database without RVCE, run `python scripts/rvce-import.py` once,
+then `python scripts/rvce-import.py --traces-only` once to add the road network.
+Skip both commands if the campus is already seeded. Repeating the full import
+creates duplicate buildings.
 
 ## Seeded data
 
-- 2 zones, 19 buildings, 11 entrances, 22 units.
+- 3 zones, 74 buildings, 54 entrances, 22 units.
 - Demo footpaths in the pilot campus, submitted through `/sync/push` by a seeder device, and a
   published graph of 94 edges. All five campus doors route.
 - A live resident request (`X26MVV`) with a route and an assigned team, ready to show.

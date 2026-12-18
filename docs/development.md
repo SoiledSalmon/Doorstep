@@ -21,6 +21,10 @@ Open the public website at `http://127.0.0.1:18080/` and the staff console at `h
 
 If Docker Desktop stalls on Windows bind mounts, check the workspace drive is available to Docker. The isolated verification used image contents for service code, then copied fixture files, nginx config and built console files into the containers instead of host bind mounts. The standard Compose file also passed a later fresh Windows startup.
 
+On a fresh database the API seed step also loads the bundled RVCE map and publishes
+its walking graph offline. Settlement opens on RVCE campus. Repeating the seed step
+leaves existing databases unchanged. See [campus data](console-demo.md#the-rvce-campus-area).
+
 ## Everyday checks
 
 ```sh

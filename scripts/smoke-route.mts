@@ -14,7 +14,17 @@ const mapperHeaders = { Authorization: 'Bearer ' + mapper.data.accessToken };
 const adminHeaders = { Authorization: 'Bearer ' + admin.data.accessToken };
 const intent = () => ({ 'Idempotency-Key': randomUUID() });
 const device = randomUUID();
-const zoneId = mapper.data.account.zoneIds[0];
+const { data: zones } = await api.GET('/zones', { headers: mapperHeaders });
+const campuses = zones?.filter(zone => zone.name === 'RVCE campus');
+assert.equal(campuses?.length, 1);
+const campus = await api.GET('/graph/status', {
+  headers: adminHeaders, params: { query: { zoneId: campuses[0].id } },
+});
+assert.equal(campus.data?.published?.traceCount, 143);
+assert.equal(campus.data?.published?.metrics?.routableEntrances, 42);
+// Keep synthetic test captures in the placeholder zone.
+const zoneId = zones?.find(zone => zone.name === 'Pilot campus zone (placeholder geometry)')?.id;
+assert.ok(zoneId);
 const structureId = randomUUID();
 const entranceId = randomUUID();
 const traceId = randomUUID();
