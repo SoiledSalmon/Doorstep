@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Float, and_, cast, func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -88,10 +88,9 @@ async def search(zone_id: UUID | None = Query(None, alias="zoneId"), status: str
             query = query.where(column == value)
     distance = None
     if lon is not None:
-        coords = Structure.centroid["coordinates"]
-        point = func.ST_SetSRID(func.ST_MakePoint(cast(coords[0].astext, Float), cast(coords[1].astext, Float)), 4326)
+        footprint = func.ST_SetSRID(func.ST_GeomFromGeoJSON(Structure.footprint), 4326)
         origin = func.ST_SetSRID(func.ST_MakePoint(lon, lat), 4326)
-        distance = func.ST_DistanceSphere(point, origin)
+        distance = func.ST_DistanceSphere(footprint, origin)
         query = query.where(distance <= radius).add_columns(distance)
     if cursor:
         try:

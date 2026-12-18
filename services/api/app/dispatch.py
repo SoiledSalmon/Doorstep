@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
+import json
 import secrets
 from pathlib import Path
 from typing import Annotated, Literal
@@ -462,6 +463,18 @@ async def valid_link(db, secret, *, mutate=False):
     if not structure or structure.status.value == "retired":
         return None, None, problem("LINK_REVOKED", 410)
     return token, incident, None
+
+
+@router.get("/public/campus-buildings")
+async def campus_buildings(db: AsyncSession = Depends(get_registry_db)):
+    # Only the public OSM snapshot may be displayed on the anonymous request map.
+    snapshot = json.loads(Path("/app/fixtures/seed/rvce.json").read_bytes())
+    buildings = {UUID(row["id"]): row for row in snapshot["structures"]}
+    query = select(Structure.id, Structure.code).where(
+        Structure.id.in_(buildings.keys()), Structure.status == StructureStatus.confirmed,
+        Structure.code.is_not(None))
+    return private([{**{key: buildings[key_id][key] for key in ("id", "landmarkName", "footprint", "centroid")},
+                     "code": code, "status": "confirmed"} for key_id, code in await db.execute(query)])
 
 
 async def request_location(db, raw):

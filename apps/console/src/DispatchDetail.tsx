@@ -5,6 +5,7 @@ import { normalizeCode } from '@doorstep/shared/codes';
 import type { components } from '@doorstep/shared/api-types';
 import { RouteSteps } from './RouteSteps';
 import { send } from './lib/rest';
+import { rankBuildings } from './lib/footprint';
 
 type Incident = components['schemas']['Incident'];
 type ErrorCode = components['schemas']['ErrorCode'];
@@ -198,6 +199,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
   }
 
   if (!incident) return <p className="muted" role="status">{status || 'Loading incident…'}</p>;
+  const match = point && rankBuildings(nearby, point);
   const steps = [
     { label: 'Locate', done: Boolean(incident.location) },
     { label: 'Route', done: Boolean(incident.routes[0]) },
@@ -252,11 +254,13 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
           <p className="small muted">GPS accuracy: {Math.round(point.accuracyM)} m</p>
           {gpsStatus && <p role="status">{gpsStatus}</p>}
           {nearby.length > 0 && <>
-            <p>Nearest building to the shared location</p>
-            {confirmBuilding(nearby[0], true)}
+            <p>{match?.confidence === 'ambiguous' ? 'GPS overlaps multiple buildings. Check with the caller.'
+              : match?.confidence === 'inside' ? 'GPS estimate falls within this building.'
+              : 'Closest building outline. Verify with the caller.'}</p>
+            {confirmBuilding(match?.nearest ?? nearby[0], true)}
             {nearby.length > 1 && <details className="disclosure">
               <summary>Other nearby buildings</summary>
-              <div className="actions">{nearby.slice(1).map(item => confirmBuilding(item, true))}</div>
+              <div className="actions">{nearby.filter(item => item !== (match?.nearest ?? nearby[0])).map(item => confirmBuilding(item, true))}</div>
             </details>}
           </>}
         </>}

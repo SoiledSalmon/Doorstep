@@ -3,6 +3,7 @@ import type { components } from '@doorstep/shared/api-types';
 
 type Zone = components['schemas']['Zone'];
 type Structure = components['schemas']['Structure'];
+export type MapBuilding = Pick<Structure, 'id' | 'code' | 'landmarkName' | 'centroid' | 'footprint' | 'status'>;
 type AccessPoint = components['schemas']['AccessPoint'];
 type EdgeFeature = components['schemas']['GraphEdgeCollection']['features'][number];
 
@@ -27,7 +28,7 @@ const STATUS_STROKE: Record<string, string> = {
 
 type Bounds = { minLon: number; maxLon: number; minLat: number; maxLat: number };
 
-function collectBounds(zones: Zone[], structures: Structure[], accessPoints: AccessPoint[],
+function collectBounds(zones: Zone[], structures: MapBuilding[], accessPoints: AccessPoint[],
                        edges: EdgeFeature[], pin?: { lon: number; lat: number }): Bounds {
   const lons: number[] = [];
   const lats: number[] = [];
@@ -60,15 +61,15 @@ type View = { k: number; cx: number; cy: number };
 const clampCentre = (value: number, k: number) =>
   k <= 1 ? 0.5 : Math.min(Math.max(value, 0.5 / k), 1 - 0.5 / k);
 
-export function MapCanvas({
+export function MapCanvas<T extends MapBuilding>({
   zones, structures, accessPoints, edges, selectedId, onSelect, filter, onPick, pin,
 }: {
   zones: Zone[];
-  structures: Structure[];
+  structures: T[];
   accessPoints: AccessPoint[];
   edges: EdgeFeature[];
   selectedId?: string;
-  onSelect: (structure: Structure) => void;
+  onSelect: (structure: T) => void;
   filter: MapFilter;
   onPick?: (lon: number, lat: number) => void;
   pin?: { lon: number; lat: number };

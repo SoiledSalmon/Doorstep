@@ -507,6 +507,10 @@ form { display: grid; gap: .9rem; }
   align-content: start;
 }
 .public-page > form { gap: .95rem; }
+.public-page .detail-block { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.request-map { min-height: 0; padding-bottom: 3rem; }
+.request-map .building.selected path { fill: #fd7b4180; stroke-width: 5; }
+.public-page select { max-width: 100%; }
 .public-page h1 { font-size: clamp(1.5rem, 4.5vw, 2rem); margin: 0; }
 .public-brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 600; color: var(--sand); }
 .door-photo { width: 100%; height: auto; display: block; border-radius: var(--radius); border: 1px solid var(--line-strong); }
