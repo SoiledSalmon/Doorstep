@@ -13,7 +13,6 @@ Base = declarative_base()
 
 class AccountRole(str, enum.Enum):
     admin = "admin"
-    reviewer = "reviewer"
     dispatcher = "dispatcher"
     mapper = "mapper"
 
@@ -462,7 +461,8 @@ class Incident(Base):
     client_id = Column(UUID(as_uuid=True), nullable=False, unique=True, index=True)  # Client-generated ID for idempotency
     status = Column(SQLEnum(IncidentStatus), nullable=False, default=IncidentStatus.incoming, index=True)
     unit_id = Column(UUID(as_uuid=True), ForeignKey("units.id", ondelete="SET NULL"), nullable=True, index=True)
-    source = Column(String(20), nullable=False)  # sos, manual_call
+    source = Column(String(20), nullable=False)  # sos, manual_call, resident
+    public_code = Column(String(12), nullable=True, unique=True, index=True)  # short job code
     sos_device_position = Column(JSONB, nullable=True)  # GeoJSON Point
     sos_gps_available = Column(Boolean, nullable=False, default=False)
     location_method = Column(String(30), nullable=True)  # code, location_share, landmark, sos
@@ -482,6 +482,9 @@ class Incident(Base):
     cancelled_at = Column(DateTime(timezone=True), nullable=True)
     cancelled_reason = Column(Text, nullable=True)
     closed_at = Column(DateTime(timezone=True), nullable=True)
+    # A deleted incident leaves the queue but stays in the table: dispatch history
+    # is evidence, and a responder link must resolve to "gone", not to nothing.
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
     public_address_at_creation = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

@@ -145,7 +145,8 @@ services:
   console:
     image: nginx:alpine
     ports:
-      - "127.0.0.1:${DOORSTEP_CONSOLE_PORT:-8080}:80"
+      # Console is published on the LAN so phones can use it; the tunnel port stays loopback-only.
+      - "${DOORSTEP_CONSOLE_PORT:-8080}:80"
       - "127.0.0.1:${DOORSTEP_TUNNEL_PORT:-8081}:81"
     volumes:
       - ${DOORSTEP_CONSOLE_DIST:-./apps/console/dist}:/usr/share/nginx/html:ro

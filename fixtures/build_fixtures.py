@@ -191,7 +191,6 @@ def build_seed(vectors):
     ]
     accounts = [
         {"id": uid(21), "username": "admin", "role": "admin"},
-        {"id": uid(22), "username": "reviewer-1", "role": "reviewer"},
         {"id": uid(23), "username": "dispatcher-1", "role": "dispatcher"},
         {"id": uid(24), "username": "dispatcher-2", "role": "dispatcher"},
         {"id": uid(25), "username": "mapper-1", "role": "mapper"},
@@ -215,13 +214,17 @@ def build_seed(vectors):
     s_main = structure(101, "confirmed", 0.40, 0.55, code=next(codes), landmark="Main block", floors=3)
     s_hostel = structure(102, "confirmed", 0.70, 0.70, code=next(codes), landmark="Hostel A", colour="red")
     s_noentr = structure(103, "confirmed", 0.15, 0.80, code=next(codes), landmark="Store room", floors=1)
-    s_merged = structure(104, "retired", 0.41, 0.56, code=next(codes), merged_into=uid(101))
+    s_merged = structure(104, "retired", 0.41, 0.56, code=next(codes), landmark="Former store", merged_into=uid(101))
     s_demol = structure(105, "retired", 0.85, 0.20, code=next(codes), landmark="Old canteen", floors=1)
-    cands = [structure(110 + i, "candidate", fx, fy, source="bootstrap", conf=c, created_by=None)
-             for i, (fx, fy, c) in enumerate([(0.20, 0.20, 0.91), (0.55, 0.25, 0.74), (0.75, 0.45, 0.68)])]
-    dup_a = structure(121, "pending_review", 0.60, 0.85, created_by=uid(25))
-    dup_b = structure(122, "pending_review", 0.605, 0.852, created_by=uid(26))
-    clear = structure(123, "pending_review", 0.10, 0.40, created_by=uid(25))
+    cands = [structure(110 + i, "candidate", fx, fy, source="bootstrap", conf=c, created_by=None, landmark=name)
+             for i, (fx, fy, c, name) in enumerate([
+                 (0.20, 0.20, 0.91, "Two-storey house"),
+                 (0.55, 0.25, 0.74, "House with veranda"),
+                 (0.75, 0.45, 0.68, "Corner house"),
+             ])]
+    dup_a = structure(121, "pending_review", 0.60, 0.85, landmark="House near the well", created_by=uid(25))
+    dup_b = structure(122, "pending_review", 0.605, 0.852, landmark="Narrow house", created_by=uid(26))
+    clear = structure(123, "pending_review", 0.10, 0.40, landmark="House on the lane", created_by=uid(25))
     structures = [s_main, s_hostel, s_noentr, s_merged, s_demol, *cands, dup_a, dup_b, clear]
 
     entrances = [

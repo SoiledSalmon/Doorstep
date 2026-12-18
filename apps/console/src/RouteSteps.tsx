@@ -27,11 +27,11 @@ export function RouteSteps({ route }: { route: Route }) {
     context.clearRect(0, 0, view.width, view.height);
     context.beginPath();
     points.map(xy).forEach(([x, y], index) => index ? context.lineTo(x, y) : context.moveTo(x, y));
-    context.strokeStyle = '#1d654e';
-    context.lineWidth = 5;
+    context.strokeStyle = '#4fd1a5';
+    context.lineWidth = 6;
     context.lineCap = 'round';
     context.stroke();
-    for (const [point, color] of [[points[0], '#1d654e'], [points.at(-1)!, '#9c3e1e']] as const) {
+    for (const [point, color] of [[points[0], '#4fd1a5'], [points.at(-1)!, '#fd7b41']] as const) {
       const [x, y] = xy(point);
       context.beginPath();
       context.arc(x, y, 7, 0, Math.PI * 2);
@@ -41,7 +41,9 @@ export function RouteSteps({ route }: { route: Route }) {
   }, [route]);
 
   return <>
-    <p>{Math.round(route.distanceM)} m · Graph {route.graphVersionNumber ?? route.graphVersionId}</p>
+    <p className="route-summary">
+      <strong>{Math.round(route.distanceM)} m</strong> · about {Math.max(1, Math.round(route.distanceM / 75))} min walk
+    </p>
     {route.approximate && <p>Approximate destination. An entrance has yet to be mapped.</p>}
     <canvas ref={canvas} width={480} height={220} className="route-preview"
       role="img" aria-label="Recorded walking path with the start in green and the destination in orange" />

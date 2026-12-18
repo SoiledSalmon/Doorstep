@@ -13,14 +13,14 @@ from app.database import get_registry_db
 from app.errors import error_response
 from app.models import Account, AccountRole, AuditLog, Photo, Structure, StructureStatus, Task, TaskPriority, TaskStatus
 from app.residents import Fix
-from app.security import require_reviewer, require_role
+from app.security import require_role
 from app.task_records import TASK_STATUS, evidence_event, evidence_for, log_tasks, package_task
 from app.zone_scope import assigned_zones
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 Intent = Annotated[UUID, Header(alias="Idempotency-Key")]
-task_reader = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.mapper)
-task_contributor = require_role(AccountRole.admin, AccountRole.reviewer, AccountRole.dispatcher)
+task_reader = require_role(AccountRole.admin, AccountRole.mapper, AccountRole.dispatcher)
+task_contributor = require_role(AccountRole.admin, AccountRole.dispatcher)
 OPEN = (TaskStatus.open, TaskStatus.assigned, TaskStatus.in_progress)
 TASK_ZONE = func.coalesce(Task.zone_id, Structure.zone_id)
 
@@ -106,6 +106,25 @@ async def get_task_row(db, account, task_id, *, lock=False):
     return row
 
 
+@router.get("/assignees")
+async def list_assignees(zone_id: UUID | None = Query(None, alias="zoneId"),
+                         account: Account = Depends(task_reader),
+                         db: AsyncSession = Depends(get_registry_db)):
+    """Mappers who could be sent back to this zone. Feeds the triage picker.
+
+    Declared before /{task_id} so the literal path is not read as a task id.
+    """
+    rows = (await db.scalars(select(Account).where(Account.role == AccountRole.mapper,
+                                                   Account.disabled.is_(False))
+                             .order_by(Account.username))).all()
+    data = []
+    for row in rows:
+        if zone_id and zone_id not in await assigned_zones(db, row.id):
+            continue
+        data.append({"id": str(row.id), "username": row.username})
+    return {"data": data}
+
+
 @router.get("/{task_id}")
 async def get_task(task_id: UUID, account: Account = Depends(task_reader), db: AsyncSession = Depends(get_registry_db)):
     task, structure, zone_id = await get_task_row(db, account, task_id)
@@ -113,7 +132,7 @@ async def get_task(task_id: UUID, account: Account = Depends(task_reader), db: A
 
 
 @router.patch("/{task_id}")
-async def triage(task_id: UUID, body: Triage, account: Account = Depends(require_reviewer),
+async def triage(task_id: UUID, body: Triage, account: Account = Depends(task_contributor),
                  db: AsyncSession = Depends(get_registry_db)):
     task, structure, zone_id = await get_task_row(db, account, task_id, lock=True)
     if task.status not in OPEN:

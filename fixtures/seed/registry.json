@@ -31,6 +31,38 @@
           ]
         ]
       }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "North settlement cluster",
+      "codePrefix": "NS",
+      "boundary": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.586,
+              12.973
+            ],
+            [
+              77.5895,
+              12.973
+            ],
+            [
+              77.5895,
+              12.9765
+            ],
+            [
+              77.586,
+              12.9765
+            ],
+            [
+              77.586,
+              12.973
+            ]
+          ]
+        ]
+      }
     }
   ],
   "accessPoints": [
@@ -72,6 +104,32 @@
           12.9710305
         ]
       }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000990",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "label": "North entry",
+      "kind": "gate",
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5875,
+          12.974
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000991",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "label": "Community well",
+      "kind": "drop_off",
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.588,
+          12.975
+        ]
+      }
     }
   ],
   "accounts": [
@@ -79,11 +137,6 @@
       "id": "00000000-0000-4000-8000-000000000021",
       "username": "admin",
       "role": "admin"
-    },
-    {
-      "id": "00000000-0000-4000-8000-000000000022",
-      "username": "reviewer-1",
-      "role": "reviewer"
     },
     {
       "id": "00000000-0000-4000-8000-000000000023",
@@ -129,6 +182,18 @@
       "id": "00000000-0000-4000-8000-000000000034",
       "accountId": null,
       "label": "Resident phone B",
+      "kind": "resident"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000980",
+      "accountId": null,
+      "label": "Resident phone 980",
+      "kind": "resident"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000981",
+      "accountId": null,
+      "label": "Resident phone 981",
       "kind": "resident"
     }
   ],
@@ -328,7 +393,7 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "Former store",
       "source": "mapper",
       "bootstrapConfidence": null,
       "mergedInto": "00000000-0000-4000-8000-000000000101",
@@ -430,7 +495,7 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "Two-storey house",
       "source": "bootstrap",
       "bootstrapConfidence": 0.91,
       "mergedInto": null,
@@ -481,7 +546,7 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "House with veranda",
       "source": "bootstrap",
       "bootstrapConfidence": 0.74,
       "mergedInto": null,
@@ -532,7 +597,7 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "Corner house",
       "source": "bootstrap",
       "bootstrapConfidence": 0.68,
       "mergedInto": null,
@@ -583,7 +648,7 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "House near the well",
       "source": "mapper",
       "bootstrapConfidence": null,
       "mergedInto": null,
@@ -634,7 +699,7 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "Narrow house",
       "source": "mapper",
       "bootstrapConfidence": null,
       "mergedInto": null,
@@ -685,13 +750,421 @@
       "material": "concrete",
       "floors": 2,
       "colour": "cream",
-      "landmarkName": null,
+      "landmarkName": "House on the lane",
       "source": "mapper",
       "bootstrapConfidence": null,
       "mergedInto": null,
       "needsVerification": false,
       "lastVerified": null,
       "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000900",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "code": "NS-R0WH-1",
+      "status": "confirmed",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.58668,
+              12.973700000000001
+            ],
+            [
+              77.58691999999999,
+              12.973700000000001
+            ],
+            [
+              77.58691999999999,
+              12.9739
+            ],
+            [
+              77.58668,
+              12.9739
+            ],
+            [
+              77.58668,
+              12.973700000000001
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5868,
+          12.9738
+        ]
+      },
+      "material": "brick",
+      "floors": 2,
+      "colour": "red",
+      "landmarkName": "Row house block",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": null,
+      "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "code": "NS-SH0P-F",
+      "status": "confirmed",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.58728,
+              12.9743
+            ],
+            [
+              77.58752,
+              12.9743
+            ],
+            [
+              77.58752,
+              12.974499999999999
+            ],
+            [
+              77.58728,
+              12.974499999999999
+            ],
+            [
+              77.58728,
+              12.9743
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5874,
+          12.9744
+        ]
+      },
+      "material": "concrete",
+      "floors": 1,
+      "colour": "cream",
+      "landmarkName": "Corner shop",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": null,
+      "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000902",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "code": "NS-HAB1-6",
+      "status": "confirmed",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.58638,
+              12.9745
+            ],
+            [
+              77.58662,
+              12.9745
+            ],
+            [
+              77.58662,
+              12.9747
+            ],
+            [
+              77.58638,
+              12.9747
+            ],
+            [
+              77.58638,
+              12.9745
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5865,
+          12.9746
+        ]
+      },
+      "material": "tin_sheet",
+      "floors": 1,
+      "colour": "blue",
+      "landmarkName": "Community hall",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": null,
+      "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000903",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "code": null,
+      "status": "pending_review",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.58828,
+              12.9751
+            ],
+            [
+              77.58851999999999,
+              12.9751
+            ],
+            [
+              77.58851999999999,
+              12.975299999999999
+            ],
+            [
+              77.58828,
+              12.975299999999999
+            ],
+            [
+              77.58828,
+              12.9751
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5884,
+          12.9752
+        ]
+      },
+      "material": "mixed",
+      "floors": 2,
+      "colour": "green",
+      "landmarkName": "Clinic",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": null,
+      "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000904",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "code": null,
+      "status": "pending_review",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.58768,
+              12.9757
+            ],
+            [
+              77.58792,
+              12.9757
+            ],
+            [
+              77.58792,
+              12.9759
+            ],
+            [
+              77.58768,
+              12.9759
+            ],
+            [
+              77.58768,
+              12.9757
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5878,
+          12.9758
+        ]
+      },
+      "material": "concrete",
+      "floors": 1,
+      "colour": "grey",
+      "landmarkName": "Water pump house",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": null,
+      "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000905",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "code": null,
+      "status": "pending_review",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.58878,
+              12.9738
+            ],
+            [
+              77.58901999999999,
+              12.9738
+            ],
+            [
+              77.58901999999999,
+              12.974
+            ],
+            [
+              77.58878,
+              12.974
+            ],
+            [
+              77.58878,
+              12.9738
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5889,
+          12.9739
+        ]
+      },
+      "material": "wood",
+      "floors": 1,
+      "colour": "brown",
+      "landmarkName": "Workshop",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": null,
+      "verificationMethod": null,
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000910",
+      "zoneId": "00000000-0000-4000-8000-000000000001",
+      "code": "RV-CANT-7",
+      "status": "confirmed",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.59117,
+              12.970775
+            ],
+            [
+              77.59141,
+              12.970775
+            ],
+            [
+              77.59141,
+              12.970975
+            ],
+            [
+              77.59117,
+              12.970975
+            ],
+            [
+              77.59117,
+              12.970775
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.59129,
+          12.970875
+        ]
+      },
+      "material": "brick",
+      "floors": 2,
+      "colour": "orange",
+      "landmarkName": "Canteen",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": "2026-11-25T10:00:00Z",
+      "verificationMethod": "mapper_visit",
+      "createdBy": "00000000-0000-4000-8000-000000000025"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000911",
+      "zoneId": "00000000-0000-4000-8000-000000000001",
+      "code": "RV-ANEX-K",
+      "status": "confirmed",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.59058,
+              12.971375
+            ],
+            [
+              77.59082,
+              12.971375
+            ],
+            [
+              77.59082,
+              12.971575
+            ],
+            [
+              77.59058,
+              12.971575
+            ],
+            [
+              77.59058,
+              12.971375
+            ]
+          ]
+        ]
+      },
+      "centroid": {
+        "type": "Point",
+        "coordinates": [
+          77.5907,
+          12.971475
+        ]
+      },
+      "material": "concrete",
+      "floors": 3,
+      "colour": "white",
+      "landmarkName": "Library annex",
+      "source": "mapper",
+      "bootstrapConfidence": null,
+      "mergedInto": null,
+      "needsVerification": false,
+      "lastVerified": "2026-11-25T10:00:00Z",
+      "verificationMethod": "mapper_visit",
       "createdBy": "00000000-0000-4000-8000-000000000025"
     }
   ],
@@ -732,6 +1205,110 @@
         "coordinates": [
           77.591739,
           12.971603
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000950",
+      "structureId": "00000000-0000-4000-8000-000000000900",
+      "label": "Main entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5868,
+          12.973700000000001
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000951",
+      "structureId": "00000000-0000-4000-8000-000000000901",
+      "label": "Main entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5874,
+          12.9743
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000952",
+      "structureId": "00000000-0000-4000-8000-000000000902",
+      "label": "Main entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5865,
+          12.9745
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000953",
+      "structureId": "00000000-0000-4000-8000-000000000903",
+      "label": "Main entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5884,
+          12.9751
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000954",
+      "structureId": "00000000-0000-4000-8000-000000000904",
+      "label": "Main entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5878,
+          12.9757
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000955",
+      "structureId": "00000000-0000-4000-8000-000000000905",
+      "label": "Main entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5889,
+          12.9738
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000960",
+      "structureId": "00000000-0000-4000-8000-000000000910",
+      "label": "Canteen entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.59129,
+          12.970775
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000961",
+      "structureId": "00000000-0000-4000-8000-000000000911",
+      "label": "Library annex entrance",
+      "isPrimary": true,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          77.5907,
+          12.971375
         ]
       }
     }
@@ -784,6 +1361,134 @@
       "label": "Store keeper",
       "entranceId": null,
       "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012001",
+      "structureId": "00000000-0000-4000-8000-000000000900",
+      "number": 1,
+      "label": "Row house block \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000950",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012002",
+      "structureId": "00000000-0000-4000-8000-000000000900",
+      "number": 2,
+      "label": "Row house block \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012011",
+      "structureId": "00000000-0000-4000-8000-000000000901",
+      "number": 1,
+      "label": "Corner shop \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000951",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012012",
+      "structureId": "00000000-0000-4000-8000-000000000901",
+      "number": 2,
+      "label": "Corner shop \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012021",
+      "structureId": "00000000-0000-4000-8000-000000000902",
+      "number": 1,
+      "label": "Community hall \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000952",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012022",
+      "structureId": "00000000-0000-4000-8000-000000000902",
+      "number": 2,
+      "label": "Community hall \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012031",
+      "structureId": "00000000-0000-4000-8000-000000000903",
+      "number": 1,
+      "label": "Clinic \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000953",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012032",
+      "structureId": "00000000-0000-4000-8000-000000000903",
+      "number": 2,
+      "label": "Clinic \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012041",
+      "structureId": "00000000-0000-4000-8000-000000000904",
+      "number": 1,
+      "label": "Water pump house \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000954",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012042",
+      "structureId": "00000000-0000-4000-8000-000000000904",
+      "number": 2,
+      "label": "Water pump house \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012051",
+      "structureId": "00000000-0000-4000-8000-000000000905",
+      "number": 1,
+      "label": "Workshop \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000955",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012052",
+      "structureId": "00000000-0000-4000-8000-000000000905",
+      "number": 2,
+      "label": "Workshop \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012101",
+      "structureId": "00000000-0000-4000-8000-000000000910",
+      "number": 1,
+      "label": "Canteen \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000960",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012102",
+      "structureId": "00000000-0000-4000-8000-000000000910",
+      "number": 2,
+      "label": "Canteen \u00b7 2",
+      "entranceId": null,
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012111",
+      "structureId": "00000000-0000-4000-8000-000000000911",
+      "number": 1,
+      "label": "Library annex \u00b7 1",
+      "entranceId": "00000000-0000-4000-8000-000000000961",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000012112",
+      "structureId": "00000000-0000-4000-8000-000000000911",
+      "number": 2,
+      "label": "Library annex \u00b7 2",
+      "entranceId": null,
+      "status": "active"
     }
   ],
   "serviceRecords": [
@@ -813,6 +1518,60 @@
       "supplyHours": 24,
       "quality": "poor",
       "sharedWithCount": 10
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000007900",
+      "unitId": "00000000-0000-4000-8000-000000012001",
+      "type": "water",
+      "source": "shared_tap",
+      "supplyHours": 5,
+      "quality": "fair",
+      "sharedWithCount": 6
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000007901",
+      "unitId": "00000000-0000-4000-8000-000000012011",
+      "type": "water",
+      "source": "shared_tap",
+      "supplyHours": 5,
+      "quality": "fair",
+      "sharedWithCount": 6
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000007902",
+      "unitId": "00000000-0000-4000-8000-000000012021",
+      "type": "water",
+      "source": "shared_tap",
+      "supplyHours": 5,
+      "quality": "fair",
+      "sharedWithCount": 6
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000007903",
+      "unitId": "00000000-0000-4000-8000-000000012031",
+      "type": "water",
+      "source": "shared_tap",
+      "supplyHours": 5,
+      "quality": "fair",
+      "sharedWithCount": 6
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000007910",
+      "unitId": "00000000-0000-4000-8000-000000012101",
+      "type": "water",
+      "source": "shared_tap",
+      "supplyHours": 5,
+      "quality": "fair",
+      "sharedWithCount": 6
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000007911",
+      "unitId": "00000000-0000-4000-8000-000000012111",
+      "type": "water",
+      "source": "shared_tap",
+      "supplyHours": 5,
+      "quality": "fair",
+      "sharedWithCount": 6
     }
   ],
   "retiredCodes": [
@@ -861,6 +1620,153 @@
       "deviceId": "00000000-0000-4000-8000-000000000034",
       "unitId": "00000000-0000-4000-8000-000000000305",
       "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000001000",
+      "deviceId": "00000000-0000-4000-8000-000000000980",
+      "unitId": "00000000-0000-4000-8000-000000012011",
+      "status": "active"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000001001",
+      "deviceId": "00000000-0000-4000-8000-000000000981",
+      "unitId": "00000000-0000-4000-8000-000000012031",
+      "status": "active"
+    }
+  ],
+  "graphVersions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000800",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "status": "published",
+      "versionNumber": 1,
+      "nodes": {
+        "n-north": {
+          "lon": 77.5875,
+          "lat": 12.974
+        },
+        "n-w1": {
+          "lon": 77.5875,
+          "lat": 12.9744
+        },
+        "n-j1": {
+          "lon": 77.5871,
+          "lat": 12.9742
+        },
+        "n-e900": {
+          "lon": 77.5868,
+          "lat": 12.9737
+        },
+        "n-e901": {
+          "lon": 77.5874,
+          "lat": 12.9743
+        },
+        "n-w2": {
+          "lon": 77.5875,
+          "lat": 12.9748
+        },
+        "n-well": {
+          "lon": 77.588,
+          "lat": 12.975
+        },
+        "n-e902": {
+          "lon": 77.5865,
+          "lat": 12.9745
+        }
+      },
+      "edges": {
+        "edge-001": {
+          "source": "n-north",
+          "target": "n-w1",
+          "weight": 44.5,
+          "traceIds": [
+            "trace-seed-001"
+          ]
+        },
+        "edge-002": {
+          "source": "n-w1",
+          "target": "n-e901",
+          "weight": 15.5,
+          "traceIds": [
+            "trace-seed-002"
+          ]
+        },
+        "edge-003": {
+          "source": "n-w1",
+          "target": "n-j1",
+          "weight": 48.7,
+          "traceIds": [
+            "trace-seed-003"
+          ]
+        },
+        "edge-004": {
+          "source": "n-j1",
+          "target": "n-e900",
+          "weight": 64.4,
+          "traceIds": [
+            "trace-seed-004"
+          ]
+        },
+        "edge-005": {
+          "source": "n-j1",
+          "target": "n-w2",
+          "weight": 79.6,
+          "traceIds": [
+            "trace-seed-005"
+          ]
+        },
+        "edge-006": {
+          "source": "n-w2",
+          "target": "n-well",
+          "weight": 58.6,
+          "traceIds": [
+            "trace-seed-006"
+          ]
+        },
+        "edge-007": {
+          "source": "n-w2",
+          "target": "n-e902",
+          "weight": 113.4,
+          "traceIds": [
+            "trace-seed-007"
+          ]
+        }
+      },
+      "entranceSnaps": {
+        "00000000-0000-4000-8000-000000000950": {
+          "nodeId": "n-e900",
+          "distance": 0.0
+        },
+        "00000000-0000-4000-8000-000000000951": {
+          "nodeId": "n-e901",
+          "distance": 0.0
+        },
+        "00000000-0000-4000-8000-000000000952": {
+          "nodeId": "n-e902",
+          "distance": 0.0
+        }
+      },
+      "accessPointSnaps": {
+        "00000000-0000-4000-8000-000000000990": {
+          "nodeId": "n-north",
+          "distance": 0.0
+        },
+        "00000000-0000-4000-8000-000000000991": {
+          "nodeId": "n-well",
+          "distance": 0.0
+        }
+      },
+      "traceCount": 7,
+      "metrics": {
+        "nodeCount": 8,
+        "edgeCount": 7,
+        "components": 1,
+        "routableEntrances": 3,
+        "fixesUsed": 412,
+        "fixesFilteredLowAccuracy": 17
+      },
+      "publishedAt": "2026-11-25T12:00:00Z",
+      "createdBy": "00000000-0000-4000-8000-000000000025"
     }
   ]
 }

@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 
 from app.database import get_registry_db
-from app.security import get_current_account, require_reviewer
+from app.security import get_current_account, require_reviewer, require_ops
 from app.models import (
     Structure, StructureStatus, DuplicateCandidate, DuplicateDecision,
     Account, AccountRole, AuditLog, Entrance, Unit, Photo, ServiceRecord,
@@ -164,7 +164,7 @@ APPROVAL_ERRORS = {
 async def approve_structures(
     request: ApprovalsRequest,
     db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
+    account: Account = Depends(require_ops),
 ):
     # Match mapper push lock order and serialize cursor allocation.
     await db.execute(text("LOCK TABLE change_log IN SHARE ROW EXCLUSIVE MODE"))
@@ -234,7 +234,7 @@ async def candidate_detail(db, candidate):
 async def get_duplicate(
     candidate_id: uuid.UUID,
     db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
+    account: Account = Depends(require_ops),
 ):
     candidate = await db.get(DuplicateCandidate, candidate_id)
     if not candidate:
@@ -247,7 +247,7 @@ async def apply_duplicate_decision(
     candidate_id: uuid.UUID,
     request: DecideCandidate,
     db: AsyncSession = Depends(get_registry_db),
-    account: Account = Depends(require_reviewer),
+    account: Account = Depends(require_ops),
 ):
     await db.execute(text("LOCK TABLE change_log IN SHARE ROW EXCLUSIVE MODE"))
     candidate = await db.get(DuplicateCandidate, candidate_id, with_for_update=True, populate_existing=True)

@@ -6,10 +6,12 @@ import type { components } from '../packages/shared/src/api-types.ts';
 
 const api = createDoorstepClient(process.env.DOORSTEP_SMOKE_ORIGIN ?? 'http://127.0.0.1:18000');
 const mapper = await api.POST('/auth/login', { body: { username: 'mapper-1', password: 'changeme' } });
-const reviewer = await api.POST('/auth/login', { body: { username: 'reviewer-1', password: 'changeme' } });
-assert.ok(mapper.data && reviewer.data);
+const adminPassword = process.env.DOORSTEP_SMOKE_ADMIN_PASSWORD;
+assert.ok(adminPassword, 'Set DOORSTEP_SMOKE_ADMIN_PASSWORD for this smoke.');
+const admin = await api.POST('/auth/login', { body: { username: 'admin', password: adminPassword } });
+assert.ok(mapper.data && admin.data);
 const mapperHeaders = { Authorization: 'Bearer ' + mapper.data.accessToken };
-const reviewerHeaders = { Authorization: 'Bearer ' + reviewer.data.accessToken };
+const adminHeaders = { Authorization: 'Bearer ' + admin.data.accessToken };
 const intent = () => ({ 'Idempotency-Key': randomUUID() });
 const device = randomUUID();
 const zoneId = mapper.data.account.zoneIds[0];
@@ -45,7 +47,7 @@ const operations: components['schemas']['SyncOperation'][] = [
 const push = await api.POST('/sync/push', { headers: mapperHeaders, params, body: { operations } });
 assert.deepEqual(push.data?.results.map(result => result.status), ['applied', 'applied', 'applied'], JSON.stringify(push.error || push.data));
 const create = await api.POST('/graph/versions', {
-  headers: reviewerHeaders, params: { header: intent() }, body: { zoneId, mode: 'build' },
+  headers: adminHeaders, params: { header: intent() }, body: { zoneId, mode: 'build' },
 });
 assert.equal(create.response.status, 202, JSON.stringify(create.error));
 assert.equal(create.data?.status, 'building');
@@ -54,25 +56,25 @@ const versionId = create.data.id;
 const graphParams = { path: { versionId } };
 let draft: components['schemas']['GraphVersion'] | undefined;
 for (let attempt = 0; attempt < 24; attempt++) {
-  draft = (await api.GET('/graph/versions/{versionId}', { headers: reviewerHeaders, params: graphParams })).data;
+  draft = (await api.GET('/graph/versions/{versionId}', { headers: adminHeaders, params: graphParams })).data;
   if (draft?.status !== 'building') break;
   await sleep(500);
 }
 assert.equal(draft?.status, 'draft', JSON.stringify(draft));
 assert.ok(draft!.fixesFilteredLowAccuracy! >= 1);
-const captured = await api.GET('/traces/{traceId}', { headers: reviewerHeaders, params: { path: { traceId } } });
+const captured = await api.GET('/traces/{traceId}', { headers: adminHeaders, params: { path: { traceId } } });
 assert.equal(captured.data?.fixCount, fixes.length);
 assert.equal(captured.data?.lowAccuracyFixCount, 1);
-const unused = await api.GET('/traces', { headers: reviewerHeaders, params: { query: { zoneId, sinceVersionId: versionId } } });
+const unused = await api.GET('/traces', { headers: adminHeaders, params: { query: { zoneId, sinceVersionId: versionId } } });
 assert.ok(unused.data && !unused.data.data.some(item => item.id === traceId));
-const graphEdges = await api.GET('/graph/versions/{versionId}/edges', { headers: reviewerHeaders, params: graphParams });
+const graphEdges = await api.GET('/graph/versions/{versionId}/edges', { headers: adminHeaders, params: graphParams });
 assert.ok(graphEdges.data?.features.length);
 const publish = await api.POST('/graph/versions/{versionId}/publish', {
-  headers: reviewerHeaders, params: { ...graphParams, header: intent() }, body: { confirmNewlyUnroutable: [] },
+  headers: adminHeaders, params: { ...graphParams, header: intent() }, body: { confirmNewlyUnroutable: [] },
 });
 assert.equal(publish.data?.status, 'published', JSON.stringify(publish.error));
 const route = await api.POST('/routes', {
-  headers: reviewerHeaders, params: { header: intent() },
+  headers: adminHeaders, params: { header: intent() },
   body: { target: { entranceId }, originAccessPointId: gate.id },
 });
 assert.equal(route.data?.graphVersionId, versionId, JSON.stringify(route.error));
@@ -84,18 +86,18 @@ const degreesToMetres = 111_000;
 assert.ok(Math.hypot((snappedEnd[0] - pin.lon) * Math.cos(pin.lat * Math.PI / 180),
   snappedEnd[1] - pin.lat) * degreesToMetres <= 3);
 const copy = await api.POST('/graph/versions', {
-  headers: reviewerHeaders, params: { header: intent() }, body: { zoneId, mode: 'copy', baseVersionId: versionId },
+  headers: adminHeaders, params: { header: intent() }, body: { zoneId, mode: 'copy', baseVersionId: versionId },
 });
 assert.equal(copy.data?.status, 'draft');
 assert.ok(copy.data?.id);
 const copiedPath = { versionId: copy.data.id };
 const removed = await api.POST('/graph/versions/{versionId}/edge-removals', {
-  headers: reviewerHeaders, params: { path: copiedPath, header: intent() },
+  headers: adminHeaders, params: { path: copiedPath, header: intent() },
   body: { edgeIds: graphEdges.data.features.map(feature => feature.id), reason: 'Disposable publish guard test' },
 });
 assert.equal(removed.data?.metrics?.edgeCount, 0);
 const refused = await api.POST('/graph/versions/{versionId}/publish', {
-  headers: reviewerHeaders, params: { path: copiedPath, header: intent() }, body: { confirmNewlyUnroutable: [] },
+  headers: adminHeaders, params: { path: copiedPath, header: intent() }, body: { confirmNewlyUnroutable: [] },
 });
 assert.equal(refused.error?.error.code, 'PUBLISH_NEEDS_CONFIRMATION');
 assert.ok(JSON.stringify(refused.error?.error.details).includes(entranceId));

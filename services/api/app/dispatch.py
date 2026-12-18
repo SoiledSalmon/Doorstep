@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
+import secrets
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
@@ -10,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -93,6 +94,18 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
+CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+async def unique_job_code(db) -> str:
+    """Short code a resident or responder can read out over the phone."""
+    for _ in range(12):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+        if not await db.scalar(select(Incident.id).where(Incident.public_code == code)):
+            return code
+    raise HTTPException(status_code=503, detail="Could not allocate a job code")
+
+
 def private(payload, status_code=200):
     return JSONResponse(jsonable_encoder(payload), status_code=status_code, headers=PRIVATE)
 
@@ -117,7 +130,8 @@ def fingerprint(value):
 
 async def get_incident(db, incident_id, *, for_update=False):
     incident = await db.get(Incident, incident_id, with_for_update=for_update, populate_existing=for_update)
-    if incident is None:
+    # A deleted incident is gone from every surface, including responder links.
+    if incident is None or incident.deleted_at is not None:
         raise HTTPException(404)
     return incident
 
@@ -177,7 +191,8 @@ def assignment_data(token, incident, outcome=None, *, include_url=False):
         data.update(outcome=outcome.outcome.value, outcomeAt=outcome.received_at, outcomePressedAt=outcome.pressed_at,
                     outcomeNote=outcome.note, outcomePosition=outcome.position, outcomePhotoIds=outcome.photo_ids)
     if include_url and status == "active":
-        url = snapshot["baseUrl"] + "/responder/" + capability(token)
+        # Prefer the short job code so the link is readable out loud.
+        url = snapshot["baseUrl"] + "/responder/" + (incident.public_code or capability(token))
         data.update(url=url, qrPayload=url)
     return data
 
@@ -245,6 +260,7 @@ async def create(body: ManualCall, intent: Intent, actor: Account = Depends(requ
     now = utc_now()
     client_id = uuid5(actor.id, f"incident:{intent}")
     new = insert(Incident).values(client_id=client_id, source=body.source, dispatch_note=body.note,
+                                 public_code=await unique_job_code(db),
                                  locked_by=actor.id, locked_at=now, lock_expires_at=now + LOCK_TTL)
     incident = await db.scalar(new.on_conflict_do_nothing(index_elements=[Incident.client_id]).returning(Incident))
     if incident:
@@ -414,7 +430,21 @@ async def revoke(assignment_id: UUID, intent: Intent, actor: Account = Depends(r
 
 
 async def valid_link(db, secret, *, mutate=False):
+    secret = (secret or "").strip()
     token = await db.scalar(select(ResponderToken).where(ResponderToken.token == fingerprint(secret)))
+    if token is None and secret:
+        # A short job code opens the newest live assignment for that incident.
+        incident = await db.scalar(select(Incident).where(func.upper(Incident.public_code) == secret.upper()))
+        if incident is None:
+            return None, None, problem("LINK_INVALID", 404)
+        # A deleted or finished job says so, rather than pretending a team is still coming.
+        if incident.deleted_at is not None or incident.status in ENDED:
+            return None, None, problem("DISPATCH_ENDED", 410)
+        token = await db.scalar(select(ResponderToken).where(
+            ResponderToken.incident_id == incident.id, ResponderToken.revoked_at.is_(None),
+            ResponderToken.assignment.is_not(None)).order_by(ResponderToken.created_at.desc()).limit(1))
+        if token is None:
+            return None, None, problem("ASSIGNMENT_PENDING", 409)
     if not token or not token.assignment:
         return None, None, problem("LINK_INVALID", 404)
     incident = await get_incident(db, token.incident_id, for_update=mutate)
@@ -430,6 +460,38 @@ async def valid_link(db, secret, *, mutate=False):
     if not structure or structure.status.value == "retired":
         return None, None, problem("LINK_REVOKED", 410)
     return token, incident, None
+
+
+class ResidentRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(min_length=6, max_length=20)
+    kind: Literal["medical", "fire", "security", "other"] = "other"
+    note: str | None = Field(default=None, max_length=400)
+    position: Fix | None = None
+
+
+@router.post("/public/requests", status_code=201)
+async def public_request(body: ResidentRequest, intent: Intent, request: Request,
+                         db: AsyncSession = Depends(get_registry_db)):
+    """A resident asks for help without an account; it lands in the dispatch queue."""
+    note = f"Resident request · {body.kind} · {body.name} · {body.phone}"
+    if body.note:
+        note += f" · {body.note}"
+    if body.position:
+        note += f" · at {body.position.lat:.5f},{body.position.lon:.5f} (±{body.position.accuracyM:.0f} m)"
+    client_id = uuid5(UUID(int=0), f"resident-request:{intent}")
+    incident = await db.scalar(
+        insert(Incident).values(client_id=client_id, source="resident", dispatch_note=note[:1000],
+                                public_code=await unique_job_code(db))
+        .on_conflict_do_nothing(index_elements=[Incident.client_id]).returning(Incident))
+    if incident is None:
+        incident = await db.scalar(select(Incident).where(Incident.client_id == client_id))
+        if incident is None:
+            return problem("VALIDATION_ERROR", 422)
+    else:
+        await append_event(db, "incident.created", {"incidentId": str(incident.id)}, DISPATCH_ROLES)
+    await db.commit()
+    return private({"incidentId": incident.id, "reference": incident.public_code or str(incident.id)[-6:].upper()}, 201)
 
 
 @router.get("/public/responder/{token}")
@@ -596,3 +658,32 @@ async def cancel(incident_id: UUID, body: Cancellation, intent: Intent, actor: A
 async def close(incident_id: UUID, intent: Intent, actor: Account = Depends(require_dispatcher),
                 db: AsyncSession = Depends(get_registry_db)):
     return await finish(db, await get_incident(db, incident_id, for_update=True), actor, "closed")
+
+
+@router.delete("/incidents/{incident_id}", status_code=204)
+async def remove(incident_id: UUID, intent: Intent, actor: Account = Depends(require_dispatcher),
+                 db: AsyncSession = Depends(get_registry_db)):
+    """Take a request out of the queue.
+
+    The row stays behind: dispatch history is evidence, and a responder link that
+    was already handed out must resolve to 'gone' rather than to a live job.
+    """
+    incident = await get_incident(db, incident_id, for_update=True)
+    now = utc_now()
+
+    tokens = (await db.scalars(select(ResponderToken).where(
+        ResponderToken.incident_id == incident.id, ResponderToken.revoked_at.is_(None)))).all()
+    for token in tokens:
+        token.revoked_at = now
+
+    if incident.status not in RESOLVED and incident.status is not IncidentStatus.cancelled:
+        incident.status = IncidentStatus.cancelled
+        incident.cancelled_at, incident.cancelled_reason = now, "deleted"
+    incident.locked_by = incident.locked_at = incident.lock_expires_at = None
+    incident.deleted_at = now
+
+    await note_event(db, incident, "deleted", actor)
+    await append_event(db, "incident.deleted", {"incidentId": str(incident.id)},
+                       (AccountRole.admin, AccountRole.dispatcher))
+    await db.commit()
+    return Response(status_code=204)

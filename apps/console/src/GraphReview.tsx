@@ -141,6 +141,10 @@ export function GraphReview({ origin, token, revision }: { origin: string; token
   return (
     <section aria-label="Walking graph">
       <h2>Walking graph</h2>
+      <p className="muted small">
+        Routes are built from the walks mappers record. Build a version, check it, then publish it;
+        responders get directions from the published version.
+      </p>
       <label>Zone
         <select value={zoneId} disabled={busy} onChange={event => {
           setZoneId(event.target.value);
@@ -153,7 +157,7 @@ export function GraphReview({ origin, token, revision }: { origin: string; token
           {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
         </select>
       </label>
-      {status && <p>{status.published ? 'Published version ' + status.published.number : 'No published version'} · {status.newTracesSinceLastBuild} new walks</p>}
+      {status && <p>{status.published ? 'Published version ' + status.published.number : 'Nothing published yet'} · {status.newTracesSinceLastBuild} new {status.newTracesSinceLastBuild === 1 ? 'walk' : 'walks'}</p>}
       <button disabled={busy || !zoneId || status?.buildInProgress} onClick={() => void action(() => build('build'))}>Build from walks</button>
       {versions.length > 0 && <label>Version
         <select value={versionId} disabled={busy} onChange={event => {
@@ -164,7 +168,7 @@ export function GraphReview({ origin, token, revision }: { origin: string; token
         </select>
       </label>}
       {version?.failureReason && <p role="alert">{version.failureReason}</p>}
-      {version?.status === 'published' && <button disabled={busy} onClick={() => void action(() => build('copy'))}>Copy to draft</button>}
+      {version?.status === 'published' && <button disabled={busy} onClick={() => void action(() => build('copy'))}>Edit a copy</button>}
       {version?.status === 'draft' && <>
         <button disabled={busy || !edges.length} onClick={() => void action(() => publish([]))}>Publish draft</button>
         {confirmation.length > 0 && <div role="alert">

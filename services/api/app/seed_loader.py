@@ -221,6 +221,24 @@ async def load_seed(include_field_capture: bool = False):
             )
             db.add(rb)
 
+        print("Loading walking graph versions...")
+        for gv_data in registry_data.get("graphVersions", []):
+            gv = GraphVersion(
+                id=uuid.UUID(gv_data["id"]),
+                zone_id=uuid.UUID(gv_data["zoneId"]),
+                status=gv_data["status"],
+                version_number=gv_data["versionNumber"],
+                nodes=gv_data["nodes"],
+                edges=gv_data["edges"],
+                entrance_snaps=gv_data.get("entranceSnaps", {}),
+                access_point_snaps=gv_data.get("accessPointSnaps", {}),
+                trace_count=gv_data.get("traceCount", 0),
+                metrics=gv_data.get("metrics"),
+                published_at=datetime.fromisoformat(gv_data["publishedAt"].replace("Z", "+00:00")) if gv_data.get("publishedAt") else None,
+                created_by=uuid.UUID(gv_data["createdBy"]) if gv_data.get("createdBy") else None,
+            )
+            db.add(gv)
+
         await db.commit()
         print("Seed data loaded successfully!")
 

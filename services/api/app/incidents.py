@@ -55,7 +55,8 @@ def incident_summary(incident, unit, structure, now, entrance=None):
     if status in {"new", "claimed"} and (incident.resolved_location or incident.pinned_route):
         status = "located"
     source = "call" if incident.source == "manual_call" else incident.source
-    return {"id": incident.id, "source": source if source in {"call", "sos"} else "manual",
+    return {"id": incident.id, "source": source if source in {"call", "sos", "resident"} else "manual",
+            "publicCode": incident.public_code,
             "status": status, "flags": flags, "createdAt": incident.created_at,
             "acknowledged": incident.acknowledged_at is not None, "acknowledgedAt": incident.acknowledged_at,
             "escalationLevel": escalation_level(incident),
@@ -74,6 +75,7 @@ async def list_incidents(
     ), else_=1)
     query = (select(Incident, Unit, Structure, Entrance, priority).outerjoin(Unit, Incident.unit_id == Unit.id)
              .outerjoin(Structure, Unit.structure_id == Structure.id).outerjoin(Entrance, Unit.entrance_id == Entrance.id))
+    query = query.where(Incident.deleted_at.is_(None))
     if status:
         requested = set(status.split(","))
         canonical = set(DISPLAY_STATUS.values()) | {"located"}
