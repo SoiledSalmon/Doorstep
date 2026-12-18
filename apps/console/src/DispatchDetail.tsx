@@ -20,7 +20,7 @@ const EVENT_LABEL: Record<string, string> = {
   'incident.cancelled': 'Cancelled',
   'incident.closed': 'Closed',
   'incident.deleted': 'Deleted from the queue',
-  'incident.escalated': 'Escalated — not picked up in time',
+  'incident.escalated': 'Escalated â€” not picked up in time',
   'incident.location_shared': 'Caller shared their location',
   'incident.updated': 'Updated',
 };
@@ -40,12 +40,18 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
   const [shareLink, setShareLink] = useState('');
   const [matches, setMatches] = useState<components['schemas']['StructureSearchHit'][]>([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [shareMatch, setShareMatch] = useState<string>();
   const [label, setLabel] = useState('');
   const own = incident?.lock?.holder.id === accountId;
   const ended = incident?.status === 'closed' || incident?.status === 'cancelled';
   const latestShare = incident?.locationShares.find(share => share.positions?.length);
   const received = latestShare?.positions?.at(-1);
+  const canLocate = incident && !ended && !['assigned', 'reached', 'failed'].includes(incident.status);
+  const point = received?.position ?? incident?.requestPosition;
+  const uncertain = !incident?.location || incident.flags.includes('far_from_registered_location') ||
+    incident.flags.includes('registered_location_retired');
+  const suggest = Boolean(canLocate && uncertain && point);
+  const [nearby, setNearby] = useState<typeof matches>([]);
+  const [gpsStatus, setGpsStatus] = useState('');
   const params = () => ({ path, header: { 'Idempotency-Key': crypto.randomUUID() } });
 
   useEffect(() => {
@@ -118,18 +124,44 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     });
   }
 
-  async function findStructures(nearCaller = false) {
-    const point = nearCaller ? received?.position : undefined;
+  useEffect(() => {
+    setNearby([]);
+    setGpsStatus('');
+    if (!suggest || !point) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setGpsStatus('Looking for nearby buildings...');
+    api.GET('/structures', { headers, signal, params: { query: {
+      status: ['confirmed'], nearLat: point.lat, nearLon: point.lon, radiusM: 100, limit: 12,
+    } } }).then(({ data }) => {
+      if (signal.aborted) return;
+      if (!data) throw new Error();
+      setNearby(data.data);
+      setGpsStatus(data.data.length ? '' : 'No confirmed building within 100 m.');
+    }).catch(() => {
+      if (!signal.aborted) setGpsStatus('Could not check nearby buildings. Try a manual search.');
+    });
+    return () => controller.abort();
+  }, [origin, token, suggest, point?.lat, point?.lon]);
+
+  async function findStructures() {
     const response = await api.GET('/structures', { headers, params: { query: {
       q: searchTerm.trim() || undefined, status: ['confirmed'], limit: 12,
-      nearLat: point?.lat, nearLon: point?.lon, radiusM: point ? 100 : undefined,
     } } });
     if (response.data) {
       setMatches(response.data.data);
-      setShareMatch(nearCaller ? latestShare?.id : undefined);
       if (!response.data.data.length) setStatus('No matching buildings.');
     }
     return response.error?.error.code;
+  }
+
+  function confirmBuilding(item: typeof matches[number], gps = false) {
+    const shareMatch = gps && received?.position ? latestShare?.id : undefined;
+    return <button key={item.id} disabled={busy} onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/location', {
+          headers, params: params(), body: { method: shareMatch ? 'location_share' : 'search',
+            structureId: item.id, locationShareId: shareMatch },
+        })).error?.error.code)}>Confirm {item.code || item.material} {item.landmarkName}
+          {item.distanceM !== undefined ? ' · ' + Math.round(item.distanceM) + ' m' : ''}</button>;
   }
 
   async function route() {
@@ -165,7 +197,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     }
   }
 
-  if (!incident) return <p role="status">{status || 'Loading incident…'}</p>;
+  if (!incident) return <p role="status">{status || 'Loading incidentâ€¦'}</p>;
   const steps = [
     { label: 'Locate', done: Boolean(incident.location) },
     { label: 'Route', done: Boolean(incident.routes[0]) },
@@ -173,7 +205,8 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     { label: 'Outcome', done: Boolean(incident.outcome) },
   ];
   return <section aria-label="Incident details">
-    <h3>{incident.code ?? (incident.source === 'sos' ? 'Resident SOS' : 'Dispatch call')}</h3>
+    <h3>{incident.code ?? (incident.source === 'sos' ? 'Resident SOS' : incident.source === 'resident' ? 'Resident request' : 'Dispatch call')}</h3>
+    {incident.note && <p style={{ overflowWrap: 'anywhere' }}>{incident.note}</p>}
     {incident.unitNumber && <p>Unit {incident.unitNumber}</p>}
     {incident.flags.includes('far_from_registered_location') && <p>Caller may be away from the registered unit.</p>}
     {incident.flags.includes('registered_location_retired') && <p>The registered location has been retired.</p>}
@@ -183,46 +216,53 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
         <span className="step-number">{index + 1}</span>{step.label}
       </li>)}
     </ol>
-    {!ended && incident.source === 'sos' && !incident.acknowledged && <div className="actions">
+    {!ended && ['sos', 'resident'].includes(incident.source) && !incident.acknowledged && <div className="actions">
       <button disabled={busy} onClick={() => void run(async () =>
         (await api.POST('/incidents/{incidentId}/acknowledgement', { headers, params: params() })).error?.error.code
       )}>Acknowledge</button>
     </div>}
-    {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <form onSubmit={event => void locate(event)}>
-      <label>Building code and optional unit<input name="code" required maxLength={40} placeholder="RV-2GK9-9 / 2" /></label>
-      <button disabled={busy}>Locate by code</button>
-    </form>}
     {typeof incident.sosDistanceFromUnitM === 'number' && <p>Device position is {Math.round(incident.sosDistanceFromUnitM)} m from the registered unit.</p>}
-    {!ended && !incident.outcome && !received?.position && <button disabled={busy} onClick={() => void run(async () => {
-      const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
-      if (result.data?.url) setShareLink(result.data.url);
-      return result.error?.error.code;
-    })}>Ask the caller for their location</button>}
-    {shareLink && <p><a href={shareLink} rel="noreferrer" target="_blank">Open caller link</a>{' '}
-      <button onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setStatus('Caller link copied.'))
-        .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy caller link</button></p>}
-    {received?.landmarkText && <p>Caller landmark � {received.landmarkText}</p>}
-    {received?.position && <p>Caller position � {received.position.lat.toFixed(5)}, {received.position.lon.toFixed(5)}
-      {received.resubmission ? ' � Updated' : ''}</p>}
-    {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <>
-      <form onSubmit={event => { event.preventDefault(); void run(() => findStructures(), false); }}>
-        <label>Landmark or colour<input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} maxLength={120} /></label>
-        <div className="actions">
-          <button disabled={busy || !searchTerm.trim()}>Search buildings</button>
-          {received?.position && <button type="button" disabled={busy} onClick={() => void run(() => findStructures(true), false)}>Find buildings near caller</button>}
-        </div>
-      </form>
-      {matches.length > 0 && <ul>{matches.map(item => <li key={item.id}>
-        <button disabled={busy} onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/location', {
-          headers, params: params(), body: { method: shareMatch ? 'location_share' : 'search',
-            structureId: item.id, locationShareId: shareMatch },
-        })).error?.error.code)}>{item.landmarkName || item.code || item.material}
-          {item.distanceM !== undefined ? ' � ' + Math.round(item.distanceM) + ' m' : ''}</button>
-      </li>)}</ul>}
+    {canLocate && <>
+      {suggest && point && <>
+        <p className="small muted">GPS accuracy: {Math.round(point.accuracyM)} m</p>
+        {gpsStatus && <p role="status">{gpsStatus}</p>}
+        {nearby.length > 0 && <>
+          <p>Nearest building to the shared location</p>
+          {confirmBuilding(nearby[0], true)}
+          {nearby.length > 1 && <details className="disclosure">
+            <summary>Other nearby buildings</summary>
+            <div className="actions">{nearby.slice(1).map(item => confirmBuilding(item, true))}</div>
+          </details>}
+        </>}
+      </>}
+      {!incident.location && !point && <p>No location attached.</p>}
+      {uncertain && !shareLink && <button className={point ? 'ghost' : ''} disabled={busy} onClick={() => void run(async () => {
+        const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
+        if (result.data?.url) setShareLink(result.data.url);
+        return result.error?.error.code;
+      })}>Ask the caller for their location</button>}
+      {uncertain && shareLink && <p><a href={shareLink} rel="noreferrer" target="_blank">Open caller link</a>{' '}
+        <button onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setStatus('Caller link copied.'))
+          .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy caller link</button></p>}
+      {received?.landmarkText && <p>Caller landmark · {received.landmarkText}</p>}
+      <details className="disclosure" key={incident.location?.structureId ?? 'unknown'}>
+        <summary>{incident.location ? 'Change location' : 'Enter a code or search manually'}</summary>
+        <form onSubmit={event => void locate(event)}>
+            <label>Building code and optional unit<input name="code" required maxLength={40} placeholder="RV-2GK9-9 / 2" /></label>
+            <button disabled={busy}>Locate by code</button>
+        </form>
+        <form onSubmit={event => { event.preventDefault(); void run(() => findStructures(), false); }}>
+          <label>Landmark or colour<input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} maxLength={120} /></label>
+          <div className="actions">
+            <button disabled={busy || !searchTerm.trim()}>Search buildings</button>
+          </div>
+        </form>
+      <div className="actions">{matches.map(item => confirmBuilding(item))}</div>
+      </details>
     </>}
     {!ended && incident.location && <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>}
     {incident.routes[0] && <RouteSteps route={incident.routes[0]} />}
-    {!ended && !['reached', 'failed'].includes(incident.status) && <form onSubmit={event => {
+    {!ended && incident.location && !['reached', 'failed'].includes(incident.status) && <form onSubmit={event => {
       event.preventDefault();
       void run(() => assign());
     }}>
@@ -239,7 +279,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
       {'share' in navigator && <button onClick={() => void navigator.share({ title: 'Doorstep dispatch', url: link }).catch(() => {})}>Share link</button>}
     </div>}
     {incident.assignments.length > 0 && <ul>{incident.assignments.map(item => <li key={item.id}>
-      {item.responderLabel} · {item.status}{item.outcome ? ' · ' + item.outcome.replaceAll('_', ' ') : ''}
+      {item.responderLabel} Â· {item.status}{item.outcome ? ' Â· ' + item.outcome.replaceAll('_', ' ') : ''}
       {item.outcomePressedAt && <div>Reported at {new Date(item.outcomePressedAt).toLocaleString()}</div>}
       {item.outcomeNote && <div>{item.outcomeNote}</div>}
       {!ended && <div className="actions">
@@ -283,7 +323,7 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     </div>
     <h4>Timeline</h4>
     <ol>{incident.timeline.map((entry, index) => <li key={entry.at + index}>
-      {new Date(entry.at).toLocaleTimeString()} · {EVENT_LABEL[entry.kind] ?? entry.kind.replaceAll('_', ' ')}
+      {new Date(entry.at).toLocaleTimeString()} Â· {EVENT_LABEL[entry.kind] ?? entry.kind.replaceAll('_', ' ')}
     </li>)}</ol>
     {status && <p role="status">{status}</p>}
   </section>;

@@ -10,7 +10,7 @@ const KINDS = [
 type Position = { lon: number; lat: number; accuracyM: number };
 
 export function RequestPage({ origin }: { origin: string }) {
-  const [form, setForm] = useState({ name: '', phone: '', kind: 'medical', note: '' });
+  const [form, setForm] = useState({ name: '', buildingCode: '', phone: '', kind: 'medical', note: '' });
   const [position, setPosition] = useState<Position>();
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -51,6 +51,7 @@ export function RequestPage({ origin }: { origin: string }) {
         body: JSON.stringify({
           name: form.name.trim(),
           phone: form.phone.trim(),
+          buildingCode: form.buildingCode.trim() || undefined,
           kind: form.kind,
           note: form.note.trim() || undefined,
           position: position ? { ...position, capturedAt: new Date().toISOString() } : undefined,
@@ -79,7 +80,7 @@ export function RequestPage({ origin }: { origin: string }) {
         <p className="mono" style={{ fontSize: '1.8rem', letterSpacing: '.14em', margin: 0 }}>{reference}</p>
         <p className="small muted">Keep your phone with you. A responder will follow up on the number you gave.</p>
         <button type="button" className="ghost" onClick={() => { setReference(''); setPosition(undefined);
-          setForm({ name: '', phone: '', kind: 'medical', note: '' }); }}>
+          setForm({ name: '', buildingCode: '', phone: '', kind: 'medical', note: '' }); }}>
           Send another request
         </button>
       </main>
@@ -104,6 +105,11 @@ export function RequestPage({ origin }: { origin: string }) {
           <select value={form.kind} onChange={event => set('kind', event.target.value)}>
             {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
           </select>
+        </label>
+        <label>Building code and unit (optional)
+          <input value={form.buildingCode} maxLength={40} placeholder="RV-2GK9-9 / 2"
+            onChange={event => set('buildingCode', event.target.value)} />
+          <span className="small muted">If you don't know the code, attach your location below.</span>
         </label>
         <label>Anything else (optional)
           <textarea value={form.note} maxLength={400} rows={3}
