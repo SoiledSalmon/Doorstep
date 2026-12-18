@@ -109,6 +109,18 @@ The console is published on all host interfaces, so a phone can use it over Tail
 address. HTML is served `no-cache` and hashed assets for a year, so a phone always picks up a new
 build. `/sw.js` is served uncached and must never fall through to `index.html`.
 
+## The RVCE campus area
+
+A third zone, **RVCE campus**, is imported from OpenStreetMap (`scripts/rvce-import.py`): the real
+footprints of 55 buildings, a primary entrance on each of the 43 that sit beside a path, the five
+campus gates as access points, and 143 walking traces taken from OSM footways and campus roads.
+
+The imported graph publishes 669 edges over 651 nodes in three components, with 42 of 43 doors
+reachable from a gate. Codes are issued in the `RV-` series, e.g. `RV-5QQG-5` for the AIML Block.
+
+Re-run it with `python3 scripts/rvce-import.py` for a fresh area, `--traces-only` to feed new
+walking evidence into an existing one, or `--dry-run` to see the selection without writing.
+
 ## Seeded data
 
 - 2 zones, 19 buildings, 11 entrances, 22 units.
