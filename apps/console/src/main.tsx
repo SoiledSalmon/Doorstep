@@ -16,6 +16,7 @@ import { FieldCaptureView } from './views/FieldCaptureView';
 import { WalkRouteView } from './views/WalkRouteView';
 import { GraphReview } from './GraphReview';
 import { Mark } from './site/components/Icons';
+import { DarkBackdrop, StandaloneShell } from './Shell';
 import '@fontsource-variable/schibsted-grotesk';
 import '@fontsource/dm-mono/400.css';
 import './styles.css';
@@ -135,33 +136,36 @@ function Console() {
 
   if (!account) {
     return (
-      <div className="login-wrap">
-        <div className="login-card">
-          <a href="/" className="brand"><Mark /> Doorstep</a>
-          <h1>Operations sign-in</h1>
-          <p className="muted" style={{ marginBottom: '1.4rem' }}>
-            Settlement registry, dispatch and the verification loop in one place.
-          </p>
-          <form onSubmit={event => void signIn(event)}>
-            <label>Username
-              <input name="username" autoComplete="username" required />
-            </label>
-            <label>Password
-              <input name="password" type="password" autoComplete="current-password" required />
-            </label>
-            <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          </form>
-          {status && <p className="notice bad" role="status" style={{ marginTop: '1rem' }}>{status}</p>}
-          <p className="small muted" style={{ marginTop: '1.2rem', marginBottom: 0 }}>
-            <a href="/report">Report a location problem</a> · <a href="/">Back to website</a>
-          </p>
+      <StandaloneShell tag="Operations" activeHref="/console">
+        <div className="login-wrap" style={{ width: '100%' }}>
+          <div className="login-card">
+            <span className="eyebrow">Staff workspace</span>
+            <h1>Operations sign-in</h1>
+            <p className="muted" style={{ marginBottom: '.6rem' }}>
+              Settlement registry, dispatch and the verification loop in one place.
+            </p>
+            <form onSubmit={event => void signIn(event)}>
+              <label>Username
+                <input name="username" autoComplete="username" required />
+              </label>
+              <label>Password
+                <input name="password" type="password" autoComplete="current-password" required />
+              </label>
+              <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+            </form>
+            {status && <p className="notice bad" role="status">{status}</p>}
+            <p className="small muted" style={{ marginBottom: 0 }}>
+              <a href="/report">Report a location problem</a> · <a href="/request">Request help</a> · <a href="/">Back to website</a>
+            </p>
+          </div>
         </div>
-      </div>
+      </StandaloneShell>
     );
   }
 
   return (
     <div className="app">
+      <DarkBackdrop />
       <header className="app-header">
         <a href="/" className="brand"><Mark /> Doorstep</a>
         <span className="brand-tag">Operations</span>
@@ -172,6 +176,7 @@ function Console() {
           </span>
         )}
         <span className="who">Signed in as <b>{account.username}</b> · {account.role}</span>
+        <a href="/" className="btn ghost sm">Website</a>
         <button className="ghost sm" onClick={() => { setAccount(undefined); setToken(''); }}>Sign out</button>
       </header>
 

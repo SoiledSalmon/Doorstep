@@ -201,11 +201,15 @@ export function SettlementView({ origin, token, onChanged, onOpenStructure }: {
           {selected ? (
             <div className="card">
               <div className="card-head">
-                <h3>{label(selected)}</h3>
+                <div>
+                  <span className="eyebrow">Building</span>
+                  <h3 style={{ marginTop: '.25rem', marginBottom: 0 }}>{label(selected)}</h3>
+                </div>
                 <span className={`badge ${selected.status === 'confirmed' ? 'confirmed' : selected.status === 'pending_review' ? 'pending' : 'candidate'}`}>
                   {STATUS_LABEL[selected.status]}
                 </span>
               </div>
+              {selected.code && <div className="stamp" style={{ marginBottom: '.85rem' }}>{selected.code}</div>}
               <dl className="kv">
                 <dt>Code</dt><dd className="mono">{selected.code ?? '— not issued'}</dd>
                 <dt>Material</dt><dd>{(selected.material ?? 'unknown').replaceAll('_', ' ')}</dd>

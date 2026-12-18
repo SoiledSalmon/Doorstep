@@ -133,7 +133,8 @@ export function WalkRouteView({ origin, token, accountId }: {
       <div className="card tight">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div>
-            <h2 style={{ marginBottom: '.2rem' }}>Record a walk</h2>
+            <span className="eyebrow">Field paths</span>
+            <h2 style={{ marginTop: '.25rem', marginBottom: '.2rem' }}>Record a walk</h2>
             <p className="muted small" style={{ margin: 0 }}>
               Walk the path you want the map to know. Keep this page open; it records your position
               as you go and saves the path when you stop.
@@ -171,18 +172,18 @@ export function WalkRouteView({ origin, token, accountId }: {
         </div>
 
         {(recording || fixes.length > 0) && (
-          <div className="outcome-grid" style={{ marginTop: '.9rem' }}>
-            <div><span className="small muted">Points</span><strong>{fixes.length}</strong></div>
-            <div><span className="small muted">Distance</span><strong>{Math.round(distance)} m</strong></div>
-            <div><span className="small muted">Time</span><strong>{Math.floor(elapsed / 60)}m {elapsed % 60}s</strong></div>
-            <div><span className="small muted">Weak fixes</span><strong>{weak}</strong></div>
+          <div className="stat-row" style={{ marginTop: '1rem' }}>
+            <div className="stat accent"><div className="n">{fixes.length}</div><div className="k">Points</div></div>
+            <div className="stat"><div className="n">{Math.round(distance)} m</div><div className="k">Distance</div></div>
+            <div className="stat"><div className="n">{Math.floor(elapsed / 60)}m {elapsed % 60}s</div><div className="k">Time</div></div>
+            <div className="stat"><div className="n">{weak}</div><div className="k">Weak fixes</div></div>
           </div>
         )}
 
-        {recording && <p className="small muted" style={{ marginTop: '.7rem' }}>
+        {recording && <p className="notice" style={{ marginTop: '.85rem' }}>
           Recording. Walk the path end to end, then press Stop and save.
         </p>}
-        {message && <p className="small" role="status" style={{ marginTop: '.7rem' }}>{message}</p>}
+        {message && <p className="notice" role="status" style={{ marginTop: '.85rem' }}>{message}</p>}
       </div>
 
       <div className="card tight">

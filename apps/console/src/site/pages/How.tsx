@@ -21,8 +21,8 @@ function Arch() {
   const box = (x: number, y: number, w: number, t: string, s: string, v = false) => (<g key={t}><rect className={`n ${v ? 'v' : ''}`} x={x} y={y} width={w} height={64} rx={14} /><text x={x + 18} y={y + 28}>{t}</text><text className="s" x={x + 18} y={y + 48}>{s}</text></g>);
   return (
     <svg className="arch" viewBox="0 0 960 360" role="img" aria-label="Architecture: phones and browsers reach one core service, which uses a registry database, a graph worker and a separate consent vault">
-      <path className="l" d="M230 62H330M230 182H330M230 302H330" /><path className="l o" d="M590 182H690M590 182V62H690M590 182V302H690" />
-      <path className="l" d="M520 214V250" />
+      <path className="l" d="M230 62H280V182M230 182H330M230 302H280V182" />
+      <path className="l o" d="M590 182H690M640 182V62H690M640 182V302H690" />
       {box(40, 30, 190, 'Android app', 'Mapper and resident')}{box(40, 150, 190, 'Web console', 'Review, dispatch, admin')}{box(40, 270, 190, 'Public pages', 'Responder, caller, report')}
       {box(330, 150, 260, 'Core service', 'Registry, sync, routing, dispatch')}
       {box(690, 30, 230, 'Registry database', 'Locations. No personal data.')}{box(690, 150, 230, 'Graph worker', 'Builds versioned paths')}{box(690, 270, 230, 'Consent vault', 'Separate database and keys', true)}

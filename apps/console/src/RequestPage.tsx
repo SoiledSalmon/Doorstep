@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { StandaloneShell } from './Shell';
 
 const KINDS = [
   { value: 'medical', label: 'Medical emergency' },
@@ -71,62 +72,70 @@ export function RequestPage({ origin }: { origin: string }) {
 
   if (reference) {
     return (
-      <main className="public-page">
-        <span className="public-brand">Doorstep · request help</span>
-        <h1>Help is on the way</h1>
-        <p>Your request reached the dispatch desk. Quote this reference if you call again.</p>
-        <p className="small muted" style={{ marginBottom: '.2rem' }}>Your reference</p>
-        <p className="mono" style={{ fontSize: '1.8rem', letterSpacing: '.14em', margin: 0 }}>{reference}</p>
-        <p className="small muted">Keep your phone with you. A responder will follow up on the number you gave.</p>
-        <button type="button" className="ghost" onClick={() => { setReference(''); setPosition(undefined);
-          setForm({ name: '', phone: '', kind: 'medical', note: '' }); }}>
-          Send another request
-        </button>
-      </main>
+      <StandaloneShell tag="Request help" activeHref="/request">
+        <main className="public-page">
+          <span className="eyebrow">Request sent</span>
+          <h1>Help is on the way</h1>
+          <p className="muted">Your request reached the dispatch desk. Quote this reference if you call again.</p>
+          <div style={{ display: 'grid', gap: '.45rem' }}>
+            <span className="small muted">Your reference</span>
+            <span className="stamp" style={{ justifySelf: 'start', fontSize: '1.6rem', letterSpacing: '.14em' }}>{reference}</span>
+          </div>
+          <p className="small muted">Keep your phone with you. A responder will follow up on the number you gave.</p>
+          <div className="actions">
+            <button type="button" className="ghost" onClick={() => { setReference(''); setPosition(undefined);
+              setForm({ name: '', phone: '', kind: 'medical', note: '' }); }}>
+              Send another request
+            </button>
+          </div>
+        </main>
+      </StandaloneShell>
     );
   }
 
   return (
-    <main className="public-page">
-      <span className="public-brand">Doorstep · request help</span>
-      <h1>Request help</h1>
-      <p className="muted">Tell the dispatch desk where you are and what has happened. No account needed.</p>
-      <form onSubmit={submit}>
-        <label>Your name
-          <input value={form.name} maxLength={80} required autoComplete="name"
-            onChange={event => set('name', event.target.value)} />
-        </label>
-        <label>Phone number
-          <input value={form.phone} maxLength={20} required inputMode="tel" autoComplete="tel"
-            onChange={event => set('phone', event.target.value)} />
-        </label>
-        <label>What is happening
-          <select value={form.kind} onChange={event => set('kind', event.target.value)}>
-            {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
-          </select>
-        </label>
-        <label>Anything else (optional)
-          <textarea value={form.note} maxLength={400} rows={3}
-            onChange={event => set('note', event.target.value)} />
-        </label>
-        <div className="actions">
-          <button type="button" className="ghost" disabled={locating} onClick={locate}>
-            {locating ? 'Finding you…' : position ? 'Location attached' : 'Attach my location'}
-          </button>
-          {position && (
-            <span className="small muted">
-              Location attached · within {Math.round(position.accuracyM)} m
-            </span>
-          )}
-        </div>
-        <div className="actions">
-          <button type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
-        </div>
-        {status && <p className="small" role="status">{status}</p>}
-      </form>
-      <p className="small muted">
-        Not an emergency? <a href="/report">Report a problem with a building</a> instead.
-      </p>
-    </main>
+    <StandaloneShell tag="Request help" activeHref="/request">
+      <main className="public-page">
+        <span className="eyebrow">Resident SOS · no sign-in needed</span>
+        <h1>Request help</h1>
+        <p className="muted">Tell the dispatch desk where you are and what has happened. No account needed.</p>
+        <form onSubmit={submit}>
+          <label>Your name
+            <input value={form.name} maxLength={80} required autoComplete="name"
+              onChange={event => set('name', event.target.value)} />
+          </label>
+          <label>Phone number
+            <input value={form.phone} maxLength={20} required inputMode="tel" autoComplete="tel"
+              onChange={event => set('phone', event.target.value)} />
+          </label>
+          <label>What is happening
+            <select value={form.kind} onChange={event => set('kind', event.target.value)}>
+              {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
+            </select>
+          </label>
+          <label>Anything else (optional)
+            <textarea value={form.note} maxLength={400} rows={3}
+              onChange={event => set('note', event.target.value)} />
+          </label>
+          <div className="actions">
+            <button type="button" className="ghost" disabled={locating} onClick={locate}>
+              {locating ? 'Finding you…' : position ? 'Location attached' : 'Attach my location'}
+            </button>
+            {position && (
+              <span className="badge confirmed">
+                Within {Math.round(position.accuracyM)} m
+              </span>
+            )}
+          </div>
+          <div className="actions">
+            <button type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
+          </div>
+          {status && <p className="notice bad" role="status">{status}</p>}
+        </form>
+        <p className="small muted" style={{ marginBottom: 0 }}>
+          Not an emergency? <a href="/report">Report a problem with a building</a> instead · <a href="/">Back to website</a>
+        </p>
+      </main>
+    </StandaloneShell>
   );
 }

@@ -195,7 +195,10 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
     <div className="stack">
       <div className="card">
         <div className="card-head">
-          <h2>How a request comes back to the map</h2>
+          <div>
+            <span className="eyebrow">Feedback loop</span>
+            <h2 style={{ marginTop: '.25rem', marginBottom: 0 }}>How a request comes back to the map</h2>
+          </div>
           {message && <span className="small" style={{ color: 'var(--sand)' }}>{message}</span>}
         </div>
         <div className="loop">
@@ -246,7 +249,7 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
             <h3>Needs remapping</h3>
             <span className="badge accent">{openTasks}</span>
           </div>
-          {panelMessage && <p className="small" role="alert">{panelMessage}</p>}
+          {panelMessage && <p className="notice bad" role="alert">{panelMessage}</p>}
           {openTasks === 0
             ? <p className="muted small">Every door has been verified. Nothing to remap.</p>
             : <ul className="list">
@@ -270,27 +273,25 @@ export function VerificationView({ origin, token, revision, onOpenStructure }: {
                       <div className="meta">
                         {task.assigneeId ? `Sent to ${assignee?.username ?? task.assigneeId}` : 'Not sent to anyone yet'}
                       </div>
-                      <div className="actions">
-                        <label>
-                          <select aria-label="Choose a mapper" value={mapperId} disabled={busy}
-                            onChange={event => {
-                              const value = event.target.value;
-                              setMapperChoices(current => ({ ...current, [task.id]: value }));
-                            }}>
-                            <option value="" disabled>Choose a mapper</option>
-                            {assignees.map(mapper => <option key={mapper.id} value={mapper.id}>{mapper.username}</option>)}
-                          </select>
-                        </label>
+                      <div className="task-controls">
+                        <select aria-label="Choose a mapper" value={mapperId} disabled={busy}
+                          onChange={event => {
+                            const value = event.target.value;
+                            setMapperChoices(current => ({ ...current, [task.id]: value }));
+                          }}>
+                          <option value="" disabled>Choose a mapper</option>
+                          {assignees.map(mapper => <option key={mapper.id} value={mapper.id}>{mapper.username}</option>)}
+                        </select>
                         <button className="sm" disabled={busy || !mapperId}
                           onClick={() => updateTask(task.id, { assigneeId: mapperId })}>Send back to map</button>
-                        <label>
-                          <select aria-label="Priority" value={task.priority} disabled={busy}
-                            onChange={event => updateTask(task.id, { priority: Number(event.target.value) })}>
-                            {Object.entries(PRIO_LABEL).map(([value, label]) => (
-                              <option key={value} value={value}>{value} {label}</option>
-                            ))}
-                          </select>
-                        </label>
+                      </div>
+                      <div className="task-controls">
+                        <select aria-label="Priority" value={task.priority} disabled={busy}
+                          onChange={event => updateTask(task.id, { priority: Number(event.target.value) })}>
+                          {Object.entries(PRIO_LABEL).map(([value, label]) => (
+                            <option key={value} value={value}>{value} {label}</option>
+                          ))}
+                        </select>
                         <button className="ghost sm" disabled={busy} onClick={() => {
                           if (window.confirm('Dismiss this task? The map will not be corrected.')) {
                             void updateTask(task.id, { status: 'dismissed', note: 'Dismissed from verification' });

@@ -165,126 +165,251 @@ export function DispatchDetail({ origin, token, accountId, incidentId, revision,
     }
   }
 
-  if (!incident) return <p role="status">{status || 'Loading incident…'}</p>;
+  if (!incident) return <p className="muted" role="status">{status || 'Loading incident…'}</p>;
   const steps = [
     { label: 'Locate', done: Boolean(incident.location) },
     { label: 'Route', done: Boolean(incident.routes[0]) },
     { label: 'Send a team', done: incident.assignments.length > 0 },
     { label: 'Outcome', done: Boolean(incident.outcome) },
   ];
-  return <section aria-label="Incident details">
-    <h3>{incident.code ?? (incident.source === 'sos' ? 'Resident SOS' : 'Dispatch call')}</h3>
-    {incident.unitNumber && <p>Unit {incident.unitNumber}</p>}
-    {incident.flags.includes('far_from_registered_location') && <p>Caller may be away from the registered unit.</p>}
-    {incident.flags.includes('registered_location_retired') && <p>The registered location has been retired.</p>}
-    <p>{incident.status.replaceAll('_', ' ')}</p>
-    <ol className="steps" aria-label="Progress">
+  const publicCode = (incident as { publicCode?: string | null } | undefined)?.publicCode;
+  return <section className="detail-panel" aria-label="Incident details">
+    <div className="detail-head">
+      <div>
+        <span className="eyebrow">Active incident</span>
+        <h3 style={{ marginTop: '.3rem', marginBottom: '.2rem' }}>
+          {incident.code ?? (incident.source === 'sos' ? 'Resident SOS' : (incident.source as string) === 'resident' ? 'Resident request' : 'Dispatch call')}
+        </h3>
+        <div className="actions">
+          {publicCode && <span className="stamp">JOB {publicCode}</span>}
+          {incident.unitNumber && <span className="badge">Unit {incident.unitNumber}</span>}
+          <span className={`badge ${ended ? 'retired' : incident.outcome ? 'confirmed' : 'accent'}`}>
+            {incident.status.replaceAll('_', ' ')}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    {incident.flags.includes('far_from_registered_location') && (
+      <p className="notice">Caller may be away from the registered unit.</p>
+    )}
+    {incident.flags.includes('registered_location_retired') && (
+      <p className="notice bad">The registered location has been retired.</p>
+    )}
+
+    <ol className="steps" aria-label="Progress" style={{ margin: 0 }}>
       {steps.map((step, index) => <li key={step.label} className={step.done ? 'done' : ''}>
         <span className="step-number">{index + 1}</span>{step.label}
       </li>)}
     </ol>
-    {!ended && incident.source === 'sos' && !incident.acknowledged && <div className="actions">
-      <button disabled={busy} onClick={() => void run(async () =>
-        (await api.POST('/incidents/{incidentId}/acknowledgement', { headers, params: params() })).error?.error.code
-      )}>Acknowledge</button>
-    </div>}
-    {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <form onSubmit={event => void locate(event)}>
-      <label>Building code and optional unit<input name="code" required maxLength={40} placeholder="RV-2GK9-9 / 2" /></label>
-      <button disabled={busy}>Locate by code</button>
-    </form>}
-    {typeof incident.sosDistanceFromUnitM === 'number' && <p>Device position is {Math.round(incident.sosDistanceFromUnitM)} m from the registered unit.</p>}
-    {!ended && !incident.outcome && !received?.position && <button disabled={busy} onClick={() => void run(async () => {
-      const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
-      if (result.data?.url) setShareLink(result.data.url);
-      return result.error?.error.code;
-    })}>Ask the caller for their location</button>}
-    {shareLink && <p><a href={shareLink} rel="noreferrer" target="_blank">Open caller link</a>{' '}
-      <button onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setStatus('Caller link copied.'))
-        .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy caller link</button></p>}
-    {received?.landmarkText && <p>Caller landmark � {received.landmarkText}</p>}
-    {received?.position && <p>Caller position � {received.position.lat.toFixed(5)}, {received.position.lon.toFixed(5)}
-      {received.resubmission ? ' � Updated' : ''}</p>}
-    {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <>
-      <form onSubmit={event => { event.preventDefault(); void run(() => findStructures(), false); }}>
-        <label>Landmark or colour<input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} maxLength={120} /></label>
+
+    {!ended && incident.source === 'sos' && !incident.acknowledged && (
+      <div className="actions">
+        <button disabled={busy} onClick={() => void run(async () =>
+          (await api.POST('/incidents/{incidentId}/acknowledgement', { headers, params: params() })).error?.error.code
+        )}>Acknowledge</button>
+      </div>
+    )}
+
+    <div className="detail-block">
+      <h4>1 · Locate building</h4>
+      {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && (
+        <form onSubmit={event => void locate(event)}>
+          <label>Building code and optional unit
+            <input name="code" required maxLength={40} placeholder="RV-2GK9-9 / 2" />
+          </label>
+          <div className="actions">
+            <button disabled={busy}>Locate by code</button>
+          </div>
+        </form>
+      )}
+      {typeof incident.sosDistanceFromUnitM === 'number' && (
+        <p className="small muted">Device position is {Math.round(incident.sosDistanceFromUnitM)} m from the registered unit.</p>
+      )}
+      {!ended && !incident.outcome && !received?.position && (
         <div className="actions">
-          <button disabled={busy || !searchTerm.trim()}>Search buildings</button>
-          {received?.position && <button type="button" disabled={busy} onClick={() => void run(() => findStructures(true), false)}>Find buildings near caller</button>}
-        </div>
-      </form>
-      {matches.length > 0 && <ul>{matches.map(item => <li key={item.id}>
-        <button disabled={busy} onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/location', {
-          headers, params: params(), body: { method: shareMatch ? 'location_share' : 'search',
-            structureId: item.id, locationShareId: shareMatch },
-        })).error?.error.code)}>{item.landmarkName || item.code || item.material}
-          {item.distanceM !== undefined ? ' � ' + Math.round(item.distanceM) + ' m' : ''}</button>
-      </li>)}</ul>}
-    </>}
-    {!ended && incident.location && <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>}
-    {incident.routes[0] && <RouteSteps route={incident.routes[0]} />}
-    {!ended && !['reached', 'failed'].includes(incident.status) && <form onSubmit={event => {
-      event.preventDefault();
-      void run(() => assign());
-    }}>
-      <label>Responder call sign
-        <input value={label} onChange={event => setLabel(event.target.value)} maxLength={40} required placeholder="e.g. Team A" />
-        <span className="small muted">The name the responder sees, and the name in this log. Anything you both recognise: a team letter, a vehicle, a first name.</span>
-      </label>
-      <button disabled={busy || !label.trim() || !incident.location}>Assign responder</button>
-    </form>}
-    {link && <div className="actions">
-      <a href={link} rel="noreferrer" target="_blank">Open latest responder link</a>
-      <button onClick={() => void navigator.clipboard.writeText(link).then(() => setStatus('Responder link copied.'))
-        .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy link</button>
-      {'share' in navigator && <button onClick={() => void navigator.share({ title: 'Doorstep dispatch', url: link }).catch(() => {})}>Share link</button>}
-    </div>}
-    {incident.assignments.length > 0 && <ul>{incident.assignments.map(item => <li key={item.id}>
-      {item.responderLabel} · {item.status}{item.outcome ? ' · ' + item.outcome.replaceAll('_', ' ') : ''}
-      {item.outcomePressedAt && <div>Reported at {new Date(item.outcomePressedAt).toLocaleString()}</div>}
-      {item.outcomeNote && <div>{item.outcomeNote}</div>}
-      {!ended && <div className="actions">
-        {item.status === 'active' && <button disabled={busy} onClick={() => void run(async () => {
-          const result = await api.POST('/assignments/{assignmentId}/revocation', {
-            headers, params: { path: { assignmentId: item.id }, header: params().header },
-          });
-          if (result.data) setLink('');
-          return result.error?.error.code;
-        })}>Revoke</button>}
-        {!['reached', 'failed'].includes(incident.status) && <button disabled={busy} onClick={() => {
-          setLabel(item.responderLabel);
-          void run(async () => {
-            const result = await api.POST('/incidents/{incidentId}/assignments', {
-              headers, params: params(), body: { responderLabel: item.responderLabel, replacesAssignmentId: item.id },
-            });
-            if (result.data?.url) setLink(result.data.url);
+          <button type="button" className="ghost" disabled={busy} onClick={() => void run(async () => {
+            const result = await api.POST('/incidents/{incidentId}/location-shares', { headers, params: params() });
+            if (result.data?.url) setShareLink(result.data.url);
             return result.error?.error.code;
-          });
-        }}>Reissue responder link</button>}
-      </div>}
-    </li>)}</ul>}
-    {!ended && !incident.outcome && <p className="small muted">If the responder cannot report:</p>}
-    {!ended && <div className="actions">
-      {!incident.outcome && (['reached', 'failed'] as const).map(outcome => <button key={outcome} disabled={busy}
-        onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/outcome', {
-          headers, params: params(), body: { outcome },
-        })).error?.error.code)}>Mark {outcome}</button>)}
-      {incident.outcome ? <button disabled={busy} onClick={() => void run(async () =>
-        (await api.POST('/incidents/{incidentId}/closure', { headers, params: params() })).error?.error.code
-      )}>Close incident</button> : <button disabled={busy} onClick={() => {
-        if (window.confirm('Cancel this incident as a false alarm?')) void run(async () => (await api.POST(
-          '/incidents/{incidentId}/cancellation', { headers, params: params(), body: { reason: 'false_alarm' } },
-        )).error?.error.code);
-      }}>Cancel as false alarm</button>}
-    </div>}
-    <div className="actions" style={{ marginTop: '1.2rem' }}>
-      <button type="button" className="ghost" disabled={busy} onClick={() => void removeIncident()}>
-        Delete request
-      </button>
+          })}>Ask the caller for their location</button>
+        </div>
+      )}
+      {shareLink && (
+        <div className="notice">
+          <div className="actions">
+            <a className="btn ghost sm" href={shareLink} rel="noreferrer" target="_blank">Open caller link</a>
+            <button type="button" className="sm soft" onClick={() => void navigator.clipboard.writeText(shareLink).then(() => setStatus('Caller link copied.'))
+              .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy caller link</button>
+          </div>
+        </div>
+      )}
+      {received?.landmarkText && <p className="small">Caller landmark · {received.landmarkText}</p>}
+      {received?.position && (
+        <p className="small mono">
+          Caller position · {received.position.lat.toFixed(5)}, {received.position.lon.toFixed(5)}
+          {received.resubmission ? ' · Updated' : ''}
+        </p>
+      )}
+      {!ended && !['assigned', 'reached', 'failed'].includes(incident.status) && <>
+        <form onSubmit={event => { event.preventDefault(); void run(() => findStructures(), false); }}>
+          <label>Landmark or colour
+            <input value={searchTerm} onChange={event => setSearchTerm(event.target.value)} maxLength={120} placeholder="Search by name, colour, or code" />
+          </label>
+          <div className="actions">
+            <button className="ghost" disabled={busy || !searchTerm.trim()}>Search buildings</button>
+            {received?.position && (
+              <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => findStructures(true), false)}>
+                Find buildings near caller
+              </button>
+            )}
+          </div>
+        </form>
+        {matches.length > 0 && (
+          <ul className="list">
+            {matches.map(item => (
+              <li key={item.id}>
+                <button type="button" className="ghost sm" style={{ width: '100%', justifyContent: 'space-between' }} disabled={busy}
+                  onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/location', {
+                    headers, params: params(), body: { method: shareMatch ? 'location_share' : 'search',
+                      structureId: item.id, locationShareId: shareMatch },
+                  })).error?.error.code)}>
+                  <span>{item.landmarkName || item.code || item.material}</span>
+                  {item.distanceM !== undefined && <span className="mono">{Math.round(item.distanceM)} m</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </>}
     </div>
-    <h4>Timeline</h4>
-    <ol>{incident.timeline.map((entry, index) => <li key={entry.at + index}>
-      {new Date(entry.at).toLocaleTimeString()} · {EVENT_LABEL[entry.kind] ?? entry.kind.replaceAll('_', ' ')}
-    </li>)}</ol>
-    {status && <p role="status">{status}</p>}
+
+    <div className="detail-block">
+      <h4>2 · Walking route</h4>
+      {!ended && incident.location && (
+        <div className="actions">
+          <button disabled={busy} onClick={() => void run(route)}>Compute walking route</button>
+        </div>
+      )}
+      {!incident.location && !incident.routes[0] && (
+        <p className="small muted">Locate a building first to compute a walking route.</p>
+      )}
+      {incident.routes[0] && <RouteSteps route={incident.routes[0]} />}
+    </div>
+
+    <div className="detail-block">
+      <h4>3 · Responder</h4>
+      {!ended && !['reached', 'failed'].includes(incident.status) && (
+        <form onSubmit={event => {
+          event.preventDefault();
+          void run(() => assign());
+        }}>
+          <label>Responder call sign
+            <input value={label} onChange={event => setLabel(event.target.value)} maxLength={40} required placeholder="e.g. Team A" />
+            <span className="small muted">The name the responder sees, and the name in this log. Anything you both recognise: a team letter, a vehicle, a first name.</span>
+          </label>
+          <div className="actions">
+            <button disabled={busy || !label.trim() || !incident.location}>Assign responder</button>
+          </div>
+        </form>
+      )}
+      {link && (
+        <div className="notice ok">
+          <div className="actions">
+            <a className="btn ghost sm" href={link} rel="noreferrer" target="_blank">Open latest responder link</a>
+            <button type="button" className="sm soft" onClick={() => void navigator.clipboard.writeText(link).then(() => setStatus('Responder link copied.'))
+              .catch(() => setStatus('Open the link and copy it from the address bar.'))}>Copy link</button>
+            {'share' in navigator && (
+              <button type="button" className="sm ghost" onClick={() => void navigator.share({ title: 'Doorstep dispatch', url: link }).catch(() => {})}>Share link</button>
+            )}
+          </div>
+        </div>
+      )}
+      {incident.assignments.length > 0 && (
+        <ul className="list">
+          {incident.assignments.map(item => (
+            <li key={item.id}>
+              <div className="unit-row">
+                <div className="title">{item.responderLabel}</div>
+                <span className={`badge ${item.status === 'active' ? 'confirmed' : 'retired'}`}>
+                  {item.status}{item.outcome ? ` · ${item.outcome.replaceAll('_', ' ')}` : ''}
+                </span>
+              </div>
+              {item.outcomePressedAt && <div className="meta">Reported at {new Date(item.outcomePressedAt).toLocaleString()}</div>}
+              {item.outcomeNote && <div className="small">{item.outcomeNote}</div>}
+              {!ended && (
+                <div className="actions">
+                  {item.status === 'active' && (
+                    <button type="button" className="danger sm" disabled={busy} onClick={() => void run(async () => {
+                      const result = await api.POST('/assignments/{assignmentId}/revocation', {
+                        headers, params: { path: { assignmentId: item.id }, header: params().header },
+                      });
+                      if (result.data) setLink('');
+                      return result.error?.error.code;
+                    })}>Revoke</button>
+                  )}
+                  {!['reached', 'failed'].includes(incident.status) && (
+                    <button type="button" className="ghost sm" disabled={busy} onClick={() => {
+                      setLabel(item.responderLabel);
+                      void run(async () => {
+                        const result = await api.POST('/incidents/{incidentId}/assignments', {
+                          headers, params: params(), body: { responderLabel: item.responderLabel, replacesAssignmentId: item.id },
+                        });
+                        if (result.data?.url) setLink(result.data.url);
+                        return result.error?.error.code;
+                      });
+                    }}>Reissue responder link</button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+
+    <div className="detail-block">
+      <h4>4 · Outcome &amp; closure</h4>
+      {!ended && !incident.outcome && <p className="small muted">If the responder cannot report:</p>}
+      {!ended && (
+        <div className="actions">
+          {!incident.outcome && (['reached', 'failed'] as const).map(outcome => (
+            <button key={outcome} type="button" className="ghost sm" disabled={busy}
+              onClick={() => void run(async () => (await api.POST('/incidents/{incidentId}/outcome', {
+                headers, params: params(), body: { outcome },
+              })).error?.error.code)}>Mark {outcome}</button>
+          ))}
+          {incident.outcome ? (
+            <button type="button" disabled={busy} onClick={() => void run(async () =>
+              (await api.POST('/incidents/{incidentId}/closure', { headers, params: params() })).error?.error.code
+            )}>Close incident</button>
+          ) : (
+            <button type="button" className="danger sm" disabled={busy} onClick={() => {
+              if (window.confirm('Cancel this incident as a false alarm?')) void run(async () => (await api.POST(
+                '/incidents/{incidentId}/cancellation', { headers, params: params(), body: { reason: 'false_alarm' } },
+              )).error?.error.code);
+            }}>Cancel as false alarm</button>
+          )}
+        </div>
+      )}
+      <div className="actions">
+        <button type="button" className="ghost sm" disabled={busy} onClick={() => void removeIncident()}>
+          Delete request
+        </button>
+      </div>
+    </div>
+
+    <div className="detail-block">
+      <h4>Timeline</h4>
+      <ol className="timeline">
+        {incident.timeline.map((entry, index) => (
+          <li key={entry.at + index}>
+            <span className="mono">{new Date(entry.at).toLocaleTimeString()}</span>
+            <span>{EVENT_LABEL[entry.kind] ?? entry.kind.replaceAll('_', ' ')}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+    {status && <p className="notice" role="status">{status}</p>}
   </section>;
 }

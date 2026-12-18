@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createDoorstepClient } from '@doorstep/shared/api';
 import { messageForError } from '@doorstep/shared/errors';
 import type { components } from '@doorstep/shared/api-types';
+import { StandaloneShell } from './Shell';
 
 type Fix = components['schemas']['Fix'];
 type Pending = { key: string; position?: Fix; landmarkText?: string };
@@ -74,19 +75,28 @@ export function LocationSharePage({ origin, token }: { origin: string; token: st
     }
   }
 
-  return <main className="public-page">
-    <h1>Share location</h1>
-    {sent ? <p role="status">Location sent.</p> : active && <>
-      <button disabled={busy || Boolean(pending)} onClick={() => void useLocation()}>Send my location</button>
-      <form onSubmit={event => {
-        event.preventDefault();
-        void send({ key: crypto.randomUUID(), landmarkText: landmark.trim() });
-      }}>
-        <label>Nearby landmark<textarea maxLength={300} value={landmark} onChange={event => setLandmark(event.target.value)} /></label>
-        <button disabled={busy || !landmark.trim() || Boolean(pending)}>Send landmark</button>
-      </form>
-      {pending && <button disabled={busy} onClick={() => void send(pending)}>Retry location</button>}
-    </>}
-    {message && <p role="status">{message}</p>}
-  </main>;
+  return (
+    <StandaloneShell tag="Location share">
+      <main className="public-page">
+        <span className="eyebrow">One-time caller link</span>
+        <h1>Share location</h1>
+        {sent ? <p className="notice ok" role="status">Location sent.</p> : active && <>
+          <div className="actions">
+            <button disabled={busy || Boolean(pending)} onClick={() => void useLocation()}>Send my location</button>
+          </div>
+          <form onSubmit={event => {
+            event.preventDefault();
+            void send({ key: crypto.randomUUID(), landmarkText: landmark.trim() });
+          }}>
+            <label>Nearby landmark<textarea maxLength={300} value={landmark} onChange={event => setLandmark(event.target.value)} /></label>
+            <div className="actions">
+              <button className="ghost" disabled={busy || !landmark.trim() || Boolean(pending)}>Send landmark</button>
+            </div>
+          </form>
+          {pending && <div className="actions"><button disabled={busy} onClick={() => void send(pending)}>Retry location</button></div>}
+        </>}
+        {message && <p className="notice" role="status">{message}</p>}
+      </main>
+    </StandaloneShell>
+  );
 }
